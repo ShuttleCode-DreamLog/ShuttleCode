@@ -63,11 +63,17 @@ nonisolated struct Analysis: Codable, Sendable {
     var model: String
     var instructionVersion: String
     var createdAt: Date
-    func relatedDreams(for section: AnalysisSection) -> [ContextEntry] {
-        context.filter { $0.kind == .dream && $0.label != "DREAM" && $0.available && section.citations.contains($0.label) }
-    }
     func visibleSections(useHistory: Bool) -> [AnalysisSection] {
-        sections.filter { $0.kind != .relatedDreams || (useHistory && !relatedDreams(for: $0).isEmpty) }
+        sections.filter { section in
+            let history = section.citations.filter { $0.hasPrefix("D") && Int($0.dropFirst()) != nil }
+            return history.isEmpty ? section.kind != .relatedDreams : useHistory && history.allSatisfy { label in
+                context.contains { $0.label == label && $0.kind == .dream && $0.available }
+            }
+        }
+    }
+    func referencedDreams(useHistory: Bool) -> [ContextEntry] {
+        let labels = Set(visibleSections(useHistory: useHistory).flatMap(\.citations))
+        return context.filter { $0.kind == .dream && $0.label != "DREAM" && $0.available && labels.contains($0.label) }
     }
     func text(of section: AnalysisSection) -> String {
         context.reduce(section.text) { text, entry in text.replacingOccurrences(of: "[\(entry.label)]", with: entry.name) }

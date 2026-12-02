@@ -152,7 +152,7 @@ async def test_analyze_saves_checked_sections_and_sources(client, clock, gemini)
     assert [s['kind'] for s in content['sections']] == ['dream_replay', 'emotional_undercurrent', 'symbols', 'waking_life']
     assert content['sections'][0] == {'kind': 'dream_replay', 'text': 'You run for a train [DESC].', 'citations': ['DREAM', 'DESC']}
     assert content['sections'][2]['text'] == '- **Train:** A departure.\n- **Frozen lake:** Stillness.'
-    assert (content['withheld'], content['removed_sources'], content['dream_date'], content['mood'], output['instruction_version'], output['status']) == (0, 0, '2026-10-10', 'anxious', 'analyze-3', 'current')
+    assert (content['withheld'], content['removed_sources'], content['dream_date'], content['mood'], output['instruction_version'], output['status']) == (0, 0, '2026-10-10', 'anxious', 'analyze-4', 'current')
     rows = [tuple(row) for row in await db.rwdb.execute_fetchall('SELECT label,kind,source_id,source_revision,source_date,cut_to FROM sources WHERE output_id=? ORDER BY label', (output['id'],))]
     assert rows == [('DESC', 'output', desc, 1, None, None), ('M1', 'memory', memory_id, 1, '2026-10-08', None)]
     call = gemini.calls[0]

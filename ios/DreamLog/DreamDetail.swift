@@ -363,12 +363,14 @@ struct DreamDetailView: View {
                         // Symbols arrive as "- **Name:** …" lines; inline markdown renders the bold and keeps the line breaks.
                         Text((try? AttributedString(markdown: value.text(of: section), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value.text(of: section))).font(.callout)
                         Hint("Sources: \(value.sources(of: section).joined(separator: ", "))")
-                        if section.kind == .relatedDreams {
-                            ForEach(value.relatedDreams(for: section)) { entry in
-                                NavigationLink(value: Route.dream(entry.sourceId)) { Text(entry.name) }.buttonStyle(.quiet)
-                            }
-                        }
                     }.padding(.top, 4)
+                }
+                let references = value.referencedDreams(useHistory: app.me?.useHistory == true)
+                if !references.isEmpty {
+                    Text("Referenced dreams").font(.callout.weight(.semibold)).padding(.top, 8)
+                    ForEach(references) { entry in
+                        NavigationLink(value: Route.dream(entry.sourceId)) { Text(entry.name) }.buttonStyle(.quiet)
+                    }
                 }
                 if value.withheld > 0 { Hint("\(value.withheld) part(s) left out") }
             } else if !dream.permissions.analysis {

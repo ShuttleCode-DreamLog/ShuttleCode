@@ -129,8 +129,8 @@ def test_related_section_requires_real_history_citations():
     for citations in (['DREAM'], ['D1'], ['DREAM', 'D99']):
         kept, failed = analysis.checked_sections([analysis.Section('related_dreams', 'A comparison.', citations)], labels)
         assert not kept and 'related_dreams' in failed
-    kept, failed = analysis.checked_sections([analysis.Section('symbols', 'Historical claim.', ['DREAM', 'D1'])], labels)
-    assert not kept and 'symbols' in failed
+    kept, failed = analysis.checked_sections([analysis.Section('dream_replay', 'Historical claim.', ['DREAM', 'D1'])], labels)
+    assert not kept and 'dream_replay' in failed
 
 
 async def test_history_index_does_not_require_patterns_or_create_occurrences(client, clock, monkeypatch):
@@ -203,3 +203,33 @@ async def test_enabling_patterns_after_history_index_builds_tag_index(client, cl
     await client.put(f'/v1/dreams/{dream_id}/permissions', headers=headers, json={'patterns': True})
     assert await tasks.run_once()
     assert await db.rwdb.execute_fetchall('SELECT 1 FROM occurrences WHERE dream_id=?', (dream_id,))
+
+
+@pytest.mark.parametrize('kind', ['symbols', 'waking_life'])
+async def test_history_can_support_interpretation_without_related_section(client, clock, gemini, kind):
+    headers, _, dream_id, earlier = await pair(client)
+    sections = [section(s['kind'], 'The ferry and train both depart before you arrive.' if s['kind'] == kind else s['text'],
+                        ['DREAM', 'D1'] if s['kind'] == kind else s['citations']) for s in BASE]
+    gemini.answers.extend([{'selected': ['C1']}, {'sections': sections}])
+    assert await tasks.run_once()
+    result = (await client.get(f'/v1/dreams/{dream_id}/analysis', headers=headers)).json()['analysis']
+    assert result['instruction_version'] == 'analyze-4'
+    assert [s['kind'] for s in result['sections']] == list(analysis.KINDS)
+    assert next(s for s in result['sections'] if s['kind'] == kind)['citations'] == ['DREAM', 'D1']
+    await client.put('/v1/me', headers=headers, json={'use_history': False})
+    hidden = (await client.get(f'/v1/dreams/{dream_id}/analysis', headers=headers)).json()['analysis']
+    assert kind not in [s['kind'] for s in hidden['sections']]
+    await client.put('/v1/me', headers=headers, json={'use_history': True})
+    await client.put(f'/v1/dreams/{earlier}/permissions', headers=headers, json={'history': False})
+    excluded = (await client.get(f'/v1/dreams/{dream_id}/analysis', headers=headers)).json()['analysis']
+    assert kind not in [s['kind'] for s in excluded['sections']]
+
+
+@pytest.mark.parametrize('kind', ['dream_replay', 'emotional_undercurrent', 'symbols', 'waking_life'])
+def test_expanded_history_still_rejects_unsupported_or_unanchored_citations(kind):
+    for citations in (['DREAM', 'D99'], ['D1']):
+        kept, failed = analysis.checked_sections([analysis.Section(kind, 'A comparison.', citations)], ['DREAM', 'D1'])
+        assert not kept and kind in failed
+    if kind in ('dream_replay', 'emotional_undercurrent'):
+        kept, failed = analysis.checked_sections([analysis.Section(kind, 'A comparison.', ['DREAM', 'D1'])], ['DREAM', 'D1'])
+        assert not kept and kind in failed
