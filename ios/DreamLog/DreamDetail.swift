@@ -357,12 +357,17 @@ struct DreamDetailView: View {
             if let value = analysis.analysis {
                 if task?.inProgress == true || value.status != .current { Hint("Outdated") }
                 if value.sections.isEmpty { Hint("Its sources were deleted or excluded") }
-                ForEach(Array(value.sections.enumerated()), id: \.offset) { _, section in
+                ForEach(Array(value.visibleSections(useHistory: app.me?.useHistory == true).enumerated()), id: \.offset) { _, section in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(section.kind.heading).font(.callout.weight(.semibold))
                         // Symbols arrive as "- **Name:** …" lines; inline markdown renders the bold and keeps the line breaks.
                         Text((try? AttributedString(markdown: value.text(of: section), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value.text(of: section))).font(.callout)
                         Hint("Sources: \(value.sources(of: section).joined(separator: ", "))")
+                        if section.kind == .relatedDreams {
+                            ForEach(value.relatedDreams(for: section)) { entry in
+                                NavigationLink(value: Route.dream(entry.sourceId)) { Text(entry.name) }.buttonStyle(.quiet)
+                            }
+                        }
                     }.padding(.top, 4)
                 }
                 if value.withheld > 0 { Hint("\(value.withheld) part(s) left out") }

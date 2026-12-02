@@ -87,10 +87,11 @@ async def schedule_processing(connection, dream_id, run_after=None):
         if ended:
             await tasks.schedule(connection, "analyze", f"analyze:{dream_id}:{dream['revision']}:initial", dream["user_id"], dream_id, None, dream["revision"])
     # Indexing follows organization, or starts at once when analysis is off and organization will not run (rule 4).
-    if ready and dream["allow_patterns"] and (ended or not dream["allow_analysis"]):
+    if ready and (dream["allow_patterns"] or dream["allow_history"]) and (ended or not dream["allow_analysis"]):
         state = f"{dream_id}:{dream['revision']}:{await description_revision(connection, dream)}"
-        await tasks.schedule(connection, "index_dream", f"index_dream:{state}:{index_version()}", dream["user_id"], dream_id, None, dream["revision"], run_after)
-        if dream["allow_analysis"] and await connection.execute_fetchall("SELECT 1 FROM tasks WHERE request_key=? AND status='completed'", (f"index_dream:{state}:{index_version()}",)):
+        index_key = f"index_dream:{state}:{index_version()}" + (":history" if not dream["allow_patterns"] else "")
+        await tasks.schedule(connection, "index_dream", index_key, dream["user_id"], dream_id, None, dream["revision"], run_after)
+        if dream["allow_patterns"] and dream["allow_analysis"] and await connection.execute_fetchall("SELECT 1 FROM tasks WHERE request_key=? AND status='completed'", (index_key,)):
             await tasks.schedule(connection, "match_patterns", f"match_patterns:{state}", dream["user_id"], dream_id, None, dream["revision"])
     # AI integration point: rule 1 (transcribe) is added with voice capture (wiki 4.1, rule 6).
 

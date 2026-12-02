@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum SectionKind: String, Codable, Sendable {
-    case dreamReplay = "dream_replay", emotionalUndercurrent = "emotional_undercurrent", symbols, wakingLife = "waking_life", unknown
+    case dreamReplay = "dream_replay", emotionalUndercurrent = "emotional_undercurrent", symbols, wakingLife = "waking_life", relatedDreams = "related_dreams", unknown
     init(from decoder: any Decoder) throws { self = SectionKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
     var heading: String {
         switch self {
@@ -9,6 +9,7 @@ nonisolated enum SectionKind: String, Codable, Sendable {
         case .emotionalUndercurrent: "Emotional Undercurrent"
         case .symbols: "Symbols"
         case .wakingLife: "Waking Life"
+        case .relatedDreams: "Related Dreams"
         case .unknown: "Reflection"
         }
     }
@@ -37,7 +38,7 @@ nonisolated struct ContextEntry: Codable, Sendable, Identifiable {
         let date = sourceDate.map { " · \(displayDate($0))" } ?? ""
         return switch (kind, label) {
         case (.dream, "DREAM"): "This dream"
-        case (.dream, _): "Dream\(date)"
+        case (.dream, _): "\(title ?? "Dream")\(date)"
         case (.output, "ANALYSIS"): "This dream's analysis"
         case (.output, _): "This dream's summary and tags"
         // A note is named by its title so untitled and undated notes are the only ones left as "Life note" (Re-Design list, 6 November 2026).
@@ -62,6 +63,12 @@ nonisolated struct Analysis: Codable, Sendable {
     var model: String
     var instructionVersion: String
     var createdAt: Date
+    func relatedDreams(for section: AnalysisSection) -> [ContextEntry] {
+        context.filter { $0.kind == .dream && $0.label != "DREAM" && $0.available && section.citations.contains($0.label) }
+    }
+    func visibleSections(useHistory: Bool) -> [AnalysisSection] {
+        sections.filter { $0.kind != .relatedDreams || (useHistory && !relatedDreams(for: $0).isEmpty) }
+    }
     func text(of section: AnalysisSection) -> String {
         context.reduce(section.text) { text, entry in text.replacingOccurrences(of: "[\(entry.label)]", with: entry.name) }
     }

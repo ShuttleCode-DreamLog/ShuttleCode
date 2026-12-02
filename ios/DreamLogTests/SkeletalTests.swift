@@ -88,6 +88,28 @@ extension FoundationTests {
         #expect(patterns.task?.type == .refreshFindings && patterns.task?.status == .failed)
     }
 
+    @Test func relatedDreamsRequireSuppliedAvailableSourcesAndHistoryPermission() throws {
+        let data = Data("""
+        {"id":"analysis","status":"current","dream_revision":1,
+         "sections":[{"kind":"dream_replay","text":"A train.","citations":["DREAM"]},
+                     {"kind":"related_dreams","text":"Two departures.","citations":["DREAM","D1"]}],
+         "context":[{"label":"DREAM","kind":"dream","source_id":"current","source_revision":1,"available":true},
+                    {"label":"D1","kind":"dream","source_id":"earlier","source_revision":1,"available":true,"title":"The ferry"}],
+         "withheld":0,"removed_sources":0,"dream_date":"2026-10-10","model":"test","instruction_version":"analyze-3","created_at":0}
+        """.utf8)
+        var analysis = try serverDecoder().decode(Analysis.self, from: data)
+        let related = analysis.sections[1]
+        #expect(related.kind.heading == "Related Dreams")
+        #expect(analysis.visibleSections(useHistory: true).count == 2)
+        #expect(analysis.visibleSections(useHistory: false).count == 1)
+        #expect(analysis.relatedDreams(for: related).map(\.sourceId) == ["earlier"])
+        #expect(analysis.relatedDreams(for: related).first?.name == "The ferry")
+        analysis.context[1].available = false
+        #expect(analysis.visibleSections(useHistory: true).count == 1)
+        analysis.context.removeLast()
+        #expect(analysis.visibleSections(useHistory: true).count == 1)
+    }
+
     @Test func limitResetIsTheNextUTCMidnight() {
         let late = Date(timeIntervalSince1970: 1_760_571_000)
         #expect(limitReset(late) == Date(timeIntervalSince1970: 1_760_572_800).formatted(date: .omitted, time: .shortened))

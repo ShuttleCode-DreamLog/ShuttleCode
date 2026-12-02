@@ -157,12 +157,12 @@ HAND_ELIGIBLE = "d.allow_patterns=1 AND d.allow_analysis=1 AND d.text<>''"
 async def eligible_dream(connection, task, analysis=False):
     rows = await connection.execute_fetchall('SELECT * FROM dreams WHERE id=? AND user_id=?', (task['dream_id'], task['user_id']))
     dream = rows[0] if rows else None
-    return dream if dream and dream['revision'] == task['source_revision'] and dream['text'] and dream['allow_patterns'] and (dream['allow_analysis'] or not analysis) else None
+    return dream if dream and dream['revision'] == task['source_revision'] and dream['text'] and ((dream['allow_patterns'] and dream['allow_analysis']) if analysis else (dream['allow_patterns'] or dream['allow_history'])) else None
 
 
 async def index_texts(connection, dream):
     texts, tags = [dream['text'][:config.MAX_EMBED_CHARS]], []
-    if dream['allow_analysis']:
+    if dream['allow_patterns'] and dream['allow_analysis']:
         # Inferred emotions are interpretations, and interpretations do not enter the occurrence pool (wiki 4.8.4).
         tags = await connection.execute_fetchall("SELECT t.tag_id,t.category,t.text,t.excerpt FROM effective_tags t JOIN outputs o ON o.id=t.output_id WHERE t.dream_id=? AND o.type='organization' AND o.status='current' AND NOT (t.category='emotion' AND t.feeling='inferred') ORDER BY t.tag_id", (dream['id'],))
         texts += [f"{tag['category']}: {tag['text']}. {tag['excerpt']}" for tag in tags]
@@ -201,7 +201,7 @@ async def index_dream(task):
                 (tag['tag_id'], dream['user_id'], dream['id'], tag['text'], json.dumps(vector), model, config.EMBEDDING_DIMENSIONS, now))
         await connection.execute('DELETE FROM occurrences WHERE dream_id=? AND tag_id NOT IN (SELECT tag_id FROM effective_tags WHERE dream_id=?)', (dream['id'], dream['id']))
         await tasks.complete(connection, task)
-        if dream['allow_analysis']:
+        if dream['allow_patterns'] and dream['allow_analysis']:
             await tasks.schedule(connection, 'match_patterns', f"match_patterns:{dream['id']}:{dream['revision']}:{key_state(task)}", dream['user_id'], dream['id'], None, dream['revision'])
     return tasks.Done()
 
@@ -692,7 +692,7 @@ async def backfill():
         now = config.now()
         await connection.execute("UPDATE tasks SET status='waiting',attempts=0,error_code=NULL,run_after=?,updated_at=? WHERE type='index_dream' AND status='failed' AND error_code='vectors_unavailable'", (now, now))
         reindex = os.environ.get('REINDEX_ON_START') == '1'
-        rows = await connection.execute_fetchall("SELECT d.id FROM dreams d LEFT JOIN dream_vectors v ON v.dream_id=d.id WHERE d.allow_patterns=1 AND d.text<>'' AND (v.dream_id IS NULL OR (? AND (v.model<>? OR v.dimensions<>?))) ORDER BY d.created_at,d.id",
+        rows = await connection.execute_fetchall("SELECT d.id FROM dreams d LEFT JOIN dream_vectors v ON v.dream_id=d.id WHERE (d.allow_patterns=1 OR d.allow_history=1) AND d.text<>'' AND (v.dream_id IS NULL OR v.dream_revision<>d.revision OR (? AND (v.model<>? OR v.dimensions<>?))) ORDER BY d.created_at,d.id",
                                                  (int(reindex), os.environ['EMBEDDING_MODEL'], config.EMBEDDING_DIMENSIONS))
         # Spacing lets new work be claimed between back-fill tasks, so fresh recordings do not wait behind a whole journal (wiki 4.8.4).
         for number, row in enumerate(rows):
