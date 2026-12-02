@@ -90,3 +90,9 @@ The same backend reads `DATA_DIR`, `TLS_CERT`, `TLS_KEY`, `PORT`, `VERTEX_PROJEC
 - Schema version error: do not silently overwrite the database. Backend schema version 6 upgrades versions 1–5 additively with profiles, note photos, pattern tables, dream vectors and the note title and preserves existing records; other mismatches refuse startup. The phone draft schema remains version 1.
 
 The app never shows its identity. Reinstalling alone does not reliably clear Keychain or delete server data; use Delete my journal for a full reset.
+
+## Dream scene image generation
+
+The local launcher defaults `IMAGE_MODEL=gemini-3.1-flash-image` and `IMAGE_LOCATION=global`. Image calls reuse the same gcloud OAuth credentials and Google Cloud project as text calls; that project must have access and billing for the selected image model. The image model uses Vertex's native `generateContent` API rather than the text chat-completions endpoint. The production service must supply these environment settings if different defaults are needed.
+
+In a saved dream, open Visuals, describe one scene and choose Generate image. It creates one saved illustration, independent of text analysis. A scene request counts toward the daily image allowance; a failed attempt may already have been charged. UI progress uses the existing task stream, not percentage estimates. Pending work survives navigation; completed images survive restart. Version 11 of the SQLite schema adds only the image table/index and preserves existing journals. The updated privacy notice appears before ordinary app traffic.

@@ -240,6 +240,8 @@ async def save_permissions(request):
             # Column names come solely from PERMISSIONS; the text revision stays, so open editors keep saving.
             await connection.execute(f"UPDATE dreams SET {','.join(f'{column}=?' for column in changes)},updated_at=? WHERE id=? AND user_id=?", (*changes.values(), config.now(), dream_id, identity))
             # AI integration point: transcript cleanup when allow_transcription turns off joins here with voice capture (wiki 4.3.6).
+            if changes.get('allow_visuals') == 0:
+                await connection.execute("UPDATE tasks SET status='canceled',updated_at=? WHERE dream_id=? AND type='generate_image' AND status IN ('waiting','running','failed')", (config.now(), dream_id))
             if changes.get('allow_history') == 0:
                 await records.source_removed(connection, 'dream', dream_id, False)
             if changes.get('allow_patterns') == 0 or changes.get('allow_analysis') == 0:

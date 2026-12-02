@@ -105,7 +105,7 @@ extension FoundationTests {
     }
     @Test func dreamSectionOrderFallsBackForUnknownMissingAndRepeatedNames() {
         #expect(dreamSections("") == DreamSection.allCases)
-        #expect(dreamSections("analysis,bogus,analysis,tags") == [.analysis, .tags, .originalText, .summary])
+        #expect(dreamSections("analysis,bogus,analysis,tags") == [.analysis, .tags, .originalText, .summary, .visuals])
     }
     func memoryResponse(id: String, text: String = "Sample life note.", revision: Int = 1) throws -> Data {
         let memory = Memory(id: id, text: text, recordedAt: .now, eventPrecision: .unknown, isOngoing: false, allowAnalysis: true, revision: revision, updatedAt: .now)

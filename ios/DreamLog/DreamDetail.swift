@@ -92,9 +92,9 @@ let correctionLine = "A correction marks the analysis as outdated and starts the
 
 // The dream page's sections a user can reorder (Re-Design list, AI use); the date row stays first and AI use stays last.
 nonisolated enum DreamSection: String, CaseIterable, Identifiable {
-    case tags, originalText, summary, analysis
+    case tags, originalText, summary, analysis, visuals
     var id: String { rawValue }
-    var title: String { switch self { case .tags: "Tags"; case .originalText: "Original text"; case .summary: "Summary"; case .analysis: "Analysis" } }
+    var title: String { switch self { case .tags: "Tags"; case .originalText: "Original text"; case .summary: "Summary"; case .analysis: "Analysis"; case .visuals: "Visuals" } }
 }
 let dreamSectionOrderKey = "dreamSectionOrder"
 // A stored order drops names it does not know and appends sections it lacks, so adding a section later keeps a user's order.
@@ -278,6 +278,7 @@ struct DreamDetailView: View {
             Text(dream.text).font(.callout).textSelection(.enabled)
             if let mood = dream.mood { Hint("Mood · \(mood.rawValue.capitalized)") }
         case .summary: organizationBlock(dream)
+        case .visuals: VisualsView(dream: dream)
         case .analysis:
             analysisBlock(dream)
             // The discussion entry stays with the analysis it continues (wiki 4.6.6).
