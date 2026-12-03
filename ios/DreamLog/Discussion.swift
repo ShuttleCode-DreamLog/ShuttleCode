@@ -180,6 +180,8 @@ struct DiscussionView: View {
             }
             .onChange(of: model.streamingText) { reader.scrollTo("end", anchor: .bottom) }
             .onChange(of: model.conversation?.messages.count) { reader.scrollTo("end", anchor: .bottom) }
+            // The fact card grows when its sentence arrives, after the reply that brought it has already scrolled into view.
+            .onChange(of: model.facts.count + model.factFailed.count) { reader.scrollTo("end", anchor: .bottom) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .dreamPage()
