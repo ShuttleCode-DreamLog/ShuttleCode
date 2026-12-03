@@ -4,6 +4,7 @@ import msgspec
 from starlette.responses import Response
 import config
 import db
+import dreams
 import providers
 import records
 import tasks
@@ -16,6 +17,10 @@ class GenerateBody(msgspec.Struct):
     base_revision: int
 
 
+class FavoriteBody(msgspec.Struct):
+    visual_id: str
+
+
 async def owned(connection, identity, dream_id):
     rows = await connection.execute_fetchall('SELECT * FROM dreams WHERE id=? AND user_id=?', (dream_id, identity))
     if not rows:
@@ -24,12 +29,13 @@ async def owned(connection, identity, dream_id):
 
 
 async def values(connection, identity, dream_id):
+    favorite = (await connection.execute_fetchall('SELECT favorite_visual_id FROM dreams WHERE id=? AND user_id=?', (dream_id, identity)))[0]['favorite_visual_id']
     rows = await connection.execute_fetchall('SELECT id,scene,source_revision,model,created_at,content IS NOT NULL AS ready FROM dream_visuals WHERE user_id=? AND dream_id=? ORDER BY created_at DESC,rowid DESC', (identity, dream_id))
     result = []
     for row in rows:
         work = await connection.execute_fetchall("SELECT * FROM tasks WHERE user_id=? AND dream_id=? AND type='generate_image' AND subject_id=?", (identity, dream_id, row['id']))
         result.append(dict(row) | {'ready': bool(row['ready']), 'creative_interpretation': True, 'task': tasks.task_value(work[0]) if work else None})
-    return {'visuals': result}
+    return {'visuals': result, 'favorite_visual_id': favorite}
 
 
 async def list_visuals(request):
@@ -93,10 +99,24 @@ async def delete_visual(request):
         cursor = await connection.execute('DELETE FROM dream_visuals WHERE id=? AND dream_id=? AND user_id=?', (visual_id, dream_id, identity))
         if not cursor.rowcount:
             raise RequestError(404, 'not_found', 'Image not found.')
+        await connection.execute('UPDATE dreams SET favorite_visual_id=NULL WHERE user_id=? AND id=? AND favorite_visual_id=?', (identity, dream_id, visual_id))
         await connection.execute("UPDATE tasks SET status='canceled',updated_at=? WHERE subject_id=? AND user_id=? AND type='generate_image'", (config.now(), visual_id, identity))
     for changed in tasks.listeners.get(identity, ()):
         changed.set()
     return Response(status_code=204)
+
+
+async def save_favorite(request):
+    identity, dream_id = await resolve_user(request), check_id(request.path_params['dream_id'])
+    visual_id = check_id((await read_body(request, FavoriteBody)).visual_id)
+    async with db.tx() as connection:
+        dream = await owned(connection, identity, dream_id)
+        if not await connection.execute_fetchall('SELECT 1 FROM dream_visuals WHERE id=? AND dream_id=? AND user_id=? AND content IS NOT NULL', (visual_id, dream_id, identity)):
+            raise RequestError(404, 'not_found', 'Image not found.')
+        if dream['favorite_visual_id'] != visual_id:
+            await connection.execute('UPDATE dreams SET favorite_visual_id=? WHERE id=? AND user_id=?', (visual_id, dream_id, identity))
+        value = await dreams.dream_body(await owned(connection, identity, dream_id))
+    return json_response({'dream': value})
 
 
 async def eligible(connection, task):

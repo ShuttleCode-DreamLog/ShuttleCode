@@ -44,6 +44,10 @@ final class VisualTests: XCTestCase {
         XCTAssertTrue(image.isHittable)
         XCTAssertLessThan(image.frame.maxY, app.frame.maxY - 100)
         XCTAssertTrue(app.staticTexts["AI-generated · Creative interpretation"].exists)
+        let setPreview = app.buttons["setDreamPreview"]
+        XCTAssertTrue(setPreview.waitForExistence(timeout: 5))
+        setPreview.tap()
+        XCTAssertTrue(app.staticTexts["This image is the dream preview"].waitForExistence(timeout: 10))
         let first = XCTAttachment(screenshot: app.screenshot())
         first.name = "Saved creative interpretation"; first.lifetime = .keepAlways; add(first)
         app.terminate(); app.launch()

@@ -150,6 +150,10 @@ final class APIClient {
     func deleteVisual(_ dreamID: String, visualID: String) async -> Result<Void, APIError> {
         await response(method: "DELETE", path: "v1/dreams/\(dreamID)/visuals/\(visualID)", empty: true).map { _ in () }
     }
+    func saveFavoriteVisual(_ dreamID: String, visualID: String) async -> Result<Dream, APIError> {
+        let result: Result<DreamResponse, APIError> = await send("PUT", "v1/dreams/\(dreamID)/visuals/favorite", FavoriteVisualRequest(visualId: visualID))
+        return result.map(\.dream)
+    }
     func loadNotePhoto(_ memoryID: String, photoID: String) async -> Result<Data, APIError> {
         await response(method: "GET", path: "v1/memories/\(memoryID)/photos/\(photoID)")
     }

@@ -94,6 +94,7 @@ routes = [Route("/v1/me", get_me, methods=["GET"]), Route("/v1/me", put_me, meth
 routes.extend([
     Route("/v1/dreams/{dream_id}/visuals", visuals.create_visual, methods=["POST"]),
     Route("/v1/dreams/{dream_id}/visuals", visuals.list_visuals, methods=["GET"]),
+    Route("/v1/dreams/{dream_id}/visuals/favorite", visuals.save_favorite, methods=["PUT"]),
     Route("/v1/dreams/{dream_id}/visuals/{visual_id}", visuals.get_visual, methods=["GET"]),
     Route("/v1/dreams/{dream_id}/visuals/{visual_id}", visuals.delete_visual, methods=["DELETE"]),
     Route("/v1/tag-library", tag_library.list_library, methods=["GET"]),

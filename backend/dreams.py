@@ -76,7 +76,7 @@ def check_date(value):
 
 
 def dream_value(row, task_values, organization):
-    return {**{key: row[key] for key in ('id', 'text', 'revision', 'dream_date', 'title', 'mood', 'source', 'audio_status', 'audio_ms', 'heard_text', 'created_at', 'updated_at')}, 'permissions': {key: bool(row[f'allow_{key}']) for key in PERMISSIONS}, 'tasks': task_values, 'organization': organization}
+    return {**{key: row[key] for key in ('id', 'text', 'revision', 'dream_date', 'title', 'mood', 'source', 'audio_status', 'audio_ms', 'heard_text', 'created_at', 'updated_at')}, 'permissions': {key: bool(row[f'allow_{key}']) for key in PERMISSIONS}, 'tasks': task_values, 'organization': organization, 'favorite_visual_id': row['favorite_visual_id']}
 
 
 def tag_value(tag, correction):
@@ -116,11 +116,11 @@ async def tag_lists(identity, dreams):
 
 
 def journal_item(row, status, summary, tags, similarity=None):
-    return {**{key: row[key] for key in ('id', 'dream_date', 'title', 'mood', 'revision', 'audio_status', 'updated_at')}, 'preview': row['text'][:200], 'summary': summary, 'tags': tags, 'similarity': similarity, 'status': status, 'favorite_visual_id': None}
+    return {**{key: row[key] for key in ('id', 'dream_date', 'title', 'mood', 'revision', 'audio_status', 'updated_at')}, 'preview': row['text'][:200], 'summary': summary, 'tags': tags, 'similarity': similarity, 'status': status, 'favorite_visual_id': row['favorite_visual_id']}
 
 
 # List cards need these columns; ranked search loads them only for the page, not for every dream.
-JOURNAL_ITEM_COLUMNS = 'd.id,d.dream_date,d.title,d.mood,d.revision,d.audio_status,d.updated_at,d.text'
+JOURNAL_ITEM_COLUMNS = 'd.id,d.dream_date,d.title,d.mood,d.revision,d.audio_status,d.updated_at,d.text,d.favorite_visual_id'
 
 
 async def rows_for_ids(ids):

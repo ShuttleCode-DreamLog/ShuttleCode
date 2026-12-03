@@ -11,12 +11,13 @@ nonisolated struct DreamVisual: Decodable, Identifiable {
     var creativeInterpretation: Bool
     var task: TaskInfo?
 }
-nonisolated struct VisualPage: Decodable { var visuals: [DreamVisual] }
+nonisolated struct VisualPage: Decodable { var visuals: [DreamVisual]; var favoriteVisualId: String? }
 nonisolated struct VisualRequest: Encodable {
     var requestId: String
     var scene: String
     var baseRevision: Int
 }
+nonisolated struct FavoriteVisualRequest: Encodable { var visualId: String }
 
 @Observable
 final class VisualModel {
@@ -24,6 +25,7 @@ final class VisualModel {
     var items: [DreamVisual] = []
     var scene = ""
     var pending: VisualRequest?
+    var favoriteVisualId: String?
     var error: String?
     var isSending = false
     var isLoading = false
@@ -49,7 +51,7 @@ final class VisualModel {
         guard current(app), generation == changes, read == reads else { return }
         switch result {
         case let .success(page):
-            items = page.visuals; error = nil
+            items = page.visuals; favoriteVisualId = page.favoriteVisualId; error = nil
             if let pending, items.contains(where: { $0.id == pending.requestId }) { self.pending = nil; scene = "" }
         case let .failure(failure): error = failure.message
         }
@@ -65,7 +67,7 @@ final class VisualModel {
         let result = await client.generateVisual(dreamId, value)
         guard current(app) else { return }
         switch result {
-        case let .success(page): items = page.visuals; pending = nil; scene = ""; error = nil
+        case let .success(page): items = page.visuals; favoriteVisualId = page.favoriteVisualId; pending = nil; scene = ""; error = nil
         case let .failure(failure):
             error = failure.message
             if case .server = failure { pending = nil }
@@ -89,7 +91,24 @@ final class VisualModel {
         let result = await client.deleteVisual(dreamId, visualID: visual.id)
         guard current(app) else { return }
         switch result {
-        case .success: items.removeAll { $0.id == visual.id }; error = nil
+        case .success:
+            items.removeAll { $0.id == visual.id }
+            if favoriteVisualId == visual.id { favoriteVisualId = nil }
+            error = nil
+        case let .failure(failure): error = failure.message
+        }
+    }
+    func saveFavorite(_ app: AppModel, visual: DreamVisual) async {
+        guard visual.ready, current(app), !isSending, let client = app.client else { return }
+        isSending = true; changes += 1
+        defer { isSending = false }
+        let result = await client.saveFavoriteVisual(dreamId, visualID: visual.id)
+        guard current(app) else { return }
+        switch result {
+        case .success:
+            favoriteVisualId = visual.id
+            app.refreshes += 1
+            error = nil
         case let .failure(failure): error = failure.message
         }
     }
@@ -137,6 +156,14 @@ struct VisualsView: View {
                     }
                     Text(visual.scene).font(.callout)
                     if visual.sourceRevision != dream.revision { Hint("Based on an earlier version of this dream") }
+                    if visual.ready {
+                        if model.favoriteVisualId == visual.id { Hint("This image is the dream preview") }
+                        else {
+                            Button("Set as dream preview") { Task { await model.saveFavorite(app, visual: visual) } }
+                                .buttonStyle(.secondary).disabled(model.isSending)
+                                .accessibilityIdentifier("setDreamPreview")
+                        }
+                    }
                     Button("Delete image", role: .destructive) { deleting = visual }.buttonStyle(.quiet).disabled(model.isSending)
                 }.card()
             }
@@ -152,6 +179,33 @@ struct VisualsView: View {
         .confirmationDialog("Try generating again? This makes another image request and uses image allowance. The previous request may already have been charged.", isPresented: Binding(get: { retrying != nil }, set: { if !$0 { retrying = nil } }), titleVisibility: .visible) {
             if let task = retrying { Button("Generate again") { Task { await model.retry(app, task: task) } } }
         }
+    }
+}
+
+struct DreamPreviewImage: View {
+    @Environment(AppModel.self) private var app
+    @State private var image: UIImage?
+    let dreamId: String
+    let visualId: String
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .clipped()
+                    .accessibilityLabel("Dream preview")
+                    .accessibilityIdentifier("dreamPreview-\(dreamId)")
+            } else { Color.clear }
+        }
+        .allowsHitTesting(false)
+        .task(id: visualId) { await load() }
+    }
+    private func load() async {
+        guard app.noticeSeen, !app.deleting, let client = app.client else { return }
+        let epoch = app.journalEpoch
+        let result = await client.loadVisual(dreamId, visualID: visualId)
+        guard epoch == app.journalEpoch, app.noticeSeen, !app.deleting, !Task.isCancelled else { return }
+        if case let .success(data) = result { image = UIImage(data: data) }
     }
 }
 
