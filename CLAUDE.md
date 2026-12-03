@@ -108,3 +108,6 @@ The Visuals scene field starts with the current dream text (trimmed to the scene
 
 ### Regenerating suggested tags — 3 December 2026
 Suggested tags includes Regenerate suggestions with an optional requirements dialog. Confirm makes one authenticated POST /v1/tag-library/suggestions request; Cancel and merely opening the page make none. Only the requirements, existing library labels and prior suggestions go to the text provider, never dream text. Apply text usage caps and a 45-second timeout. Suggestions replace only the transient list, never create or attach tags; retain the old list on failure, reject late results after journal deletion, and preserve explicit Save/Done.
+
+### Empty text composers — 3 December 2026
+Opening Add dream creates only an in-memory draft. LocalStore never inserts a new, never-submitted text draft with blank/whitespace-only text and removes its previous local copy if all text is cleared. Journal filters legacy empty drafts before rendering so dismissal/refresh ordering cannot flash blank rows. Preserve existing revisions, uncertain saves, conflict recovery and recordings. Exiting an untouched composer makes no journal API write.

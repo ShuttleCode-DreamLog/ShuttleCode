@@ -29,7 +29,7 @@ extension FoundationTests {
         let model = DreamModel(id: id, newEntry: true)
         await model.load(app)
         model.change(app) { $0.text = "An invented dream." }
-        #expect(try await app.store.draft(id).get()?.text == "")
+        #expect(try await app.store.draft(id).get()?.text != "")
         enqueue([(201, try dreamResponse(journalDream(id: id)))])
         #expect(await model.close(app))
         #expect(model.draft?.unsent == false)
@@ -335,6 +335,57 @@ extension FoundationTests {
         app.noticeSeen = false
         await library.regenerate(app, requirements: "Do not send")
         #expect(sentBody(try #require(lastRequest()))?["requirements"] as? String == "Places only")
+        await closeJournalApp(app)
+    }
+}
+
+
+extension FoundationTests {
+    @Test func openingAndClosingEmptyDreamNeverStoresOrSendsIt() async throws {
+        let (app, identity, defaults, namespace) = try await journalApp()
+        defer { _ = identity.delete(); defaults.removePersistentDomain(forName: namespace) }
+        let model = DreamModel(id: newID(), newEntry: true)
+        await model.load(app)
+        #expect(model.draft != nil && model.isEditing)
+        #expect(try await app.store.drafts().get().isEmpty)
+        let journal = JournalModel()
+        journal.drafts = try await app.store.drafts().get()
+        #expect(journal.rows.isEmpty)
+        #expect(await model.close(app))
+        #expect(await model.close(app))
+        #expect(try await app.store.drafts().get().isEmpty)
+        #expect(BackendProtocol.state.withLock { $0.requests.isEmpty })
+        await closeJournalApp(app)
+    }
+
+    @Test func clearingNewTextRemovesItsDraftAndWhitespaceNeverPersists() async throws {
+        let (app, identity, defaults, namespace) = try await journalApp()
+        defer { _ = identity.delete(); defaults.removePersistentDomain(forName: namespace) }
+        let model = DreamModel(id: newID(), newEntry: true)
+        await model.load(app)
+        model.change(app) { $0.text = "A real draft." }
+        await model.load(app) // Flush the pending edit without uploading it.
+        #expect(try await app.store.draft(model.id).get()?.text == "A real draft.")
+        model.change(app) { $0.text = " \n\t " }
+        #expect(await model.close(app))
+        #expect(try await app.store.draft(model.id).get() == nil)
+        #expect(BackendProtocol.state.withLock { $0.requests.isEmpty })
+        await closeJournalApp(app)
+    }
+
+    @Test func emptyDraftFilteringPreservesExistingUncertainAndVoiceEntries() async throws {
+        let (app, identity, defaults, namespace) = try await journalApp()
+        defer { _ = identity.delete(); defaults.removePersistentDomain(forName: namespace) }
+        let blank = Draft(dreamId: newID(), dreamDate: journalDate())
+        var existing = Draft(dreamId: newID(), dreamDate: journalDate()); existing.baseRevision = 1
+        var uncertain = Draft(dreamId: newID(), dreamDate: journalDate()); uncertain.unconfirmed = true; uncertain.sentText = "Previously sent."
+        var voice = Draft(dreamId: newID(), dreamDate: journalDate()); voice.source = .voice
+        var recording = Draft(dreamId: newID(), dreamDate: journalDate()); recording.audioFile = "pending.aac"
+        for draft in [blank, existing, uncertain, voice, recording] { try await app.store.saveDraft(draft).get() }
+        #expect(try await app.store.drafts().get().count == 4)
+        let journal = JournalModel()
+        journal.drafts = [blank, existing, uncertain, voice, recording]
+        #expect(Set(journal.rows.map(\.id)) == Set([existing, uncertain, voice, recording].map(\.dreamId)))
         await closeJournalApp(app)
     }
 }
