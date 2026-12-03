@@ -1,5 +1,6 @@
 import XCTest
 
+// The UI test target has no default MainActor isolation, and XCUIApplication and its elements are main-actor only.
 @MainActor
 final class EditorTests: XCTestCase {
     func testFirstNoteSaveAndJournalAutomaticSaveAndRevert() {

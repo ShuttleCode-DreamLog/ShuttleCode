@@ -2,6 +2,7 @@ import XCTest
 
 // Walks the Skeletal screens against the configured server and keeps a screenshot of each in the test result.
 // It adds invented sample dreams and one life note once, so summary, analysis and patterns have something to show.
+// The UI test target has no default MainActor isolation, and XCUIApplication and its elements are main-actor only.
 @MainActor
 final class ScreensTests: XCTestCase {
     let samples = [
