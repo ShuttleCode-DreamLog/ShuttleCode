@@ -217,20 +217,20 @@ struct DiscussionView: View {
         }.font(.caption)
     }
     // The prototype's "A fact from this discussion" card under the newest reply; it waits while a turn is under way, and a
-    // message no longer sent to the AI is not offered.
+    // message no longer sent to the AI is not offered. As in the prototype it has no Not now: the next reply replaces it.
     @ViewBuilder private var offerCard: some View {
         if model.pending == nil, model.streamingText.isEmpty, let offered = model.offer,
            let message = model.conversation?.messages.first(where: { $0.id == offered.messageId && $0.state == .ok }) {
             let toLife = offered.offer == .rememberInProfile
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
                 Eyebrow(toLife ? "A fact from this discussion" : "A detail of this dream")
-                Text(message.text).font(.callout).lineLimit(6)
-                HStack(spacing: 14) {
-                    Button(toLife ? "Save to Life notes" : "Add to dream") { take(message, toDream: !toLife, offered: offered) }.buttonStyle(.secondary)
-                    Button("Not now") { model.answerOffer(app, replyId: offered.replyId) }.buttonStyle(.quiet)
-                }.font(.callout)
+                Text(message.text).font(.system(.callout, design: .serif)).padding(.bottom, 6)
+                Button(toLife ? "Save to Life notes" : "Add to dream") { take(message, toDream: !toLife, offered: offered) }.buttonStyle(.secondary).font(.callout)
             }
-            .card()
+            .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.line))
+            .padding(.trailing, 25)
             .accessibilityElement(children: .contain)
         }
     }
@@ -260,6 +260,10 @@ struct DiscussionView: View {
         return VStack(alignment: .leading, spacing: 4) {
             if model.discussionOff { Hint("Discussion is off for this dream.") } else {
                 HStack(alignment: .bottom, spacing: 7) {
+                    // The prototype's + left of the field attaches a life note (Re-Design, Life notes 2).
+                    Button { choosingNote = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(.secondary).accessibilityLabel("Add a life note").accessibilityIdentifier("attachNote")
+                        .disabled(app.me?.useHistory != true || (model.conversation?.memories.count ?? 0) >= app.limits.maxAttachedMemories || model.conversation == nil)
                     TextField("Ask about this dream…", text: $message, axis: .vertical).lineLimit(1...5).field().accessibilityLabel("Message")
                     Button { let text = message; message = ""; Task { await model.send(app, text: text) } } label: { Image(systemName: "arrow.up") }
                         .buttonStyle(.primary).accessibilityLabel("Send message")
@@ -278,7 +282,7 @@ struct DiscussionView: View {
 }
 
 extension DiscussionView {
-    // Re-Design, Life notes 2: the + under the message field attaches a life note to the whole discussion.
+    // Re-Design, Life notes 2: the + beside the message field attaches a life note to the whole discussion; its chips sit below.
     var attachedNotes: some View {
         let notes = model.conversation?.memories ?? []
         return Wrap(spacing: 7) {
@@ -289,9 +293,6 @@ extension DiscussionView {
                         .padding(.horizontal, 10).padding(.vertical, 5).background(Color.soft, in: Capsule())
                 }.buttonStyle(.plain).accessibilityLabel("Remove \(note.label)")
             }
-            Button { choosingNote = true } label: { Label("Life note", systemImage: "plus").font(.caption) }
-                .buttonStyle(.quiet).accessibilityIdentifier("attachNote")
-                .disabled(app.me?.useHistory != true || notes.count >= app.limits.maxAttachedMemories || model.conversation == nil)
         }
     }
 }
