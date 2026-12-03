@@ -98,6 +98,7 @@ routes.extend([
     Route("/v1/dreams/{dream_id}/visuals/{visual_id}", visuals.delete_visual, methods=["DELETE"]),
     Route("/v1/tag-library", tag_library.list_library, methods=["GET"]),
     Route("/v1/tag-library", tag_library.create_tag, methods=["POST"]),
+    Route("/v1/tag-library/suggestions", tag_library.suggest_tags, methods=["POST"]),
     Route("/v1/tag-library/{tag_id}", tag_library.rename_tag, methods=["PUT"]),
     Route("/v1/tag-library/{tag_id}", tag_library.delete_tag, methods=["DELETE"]),
     Route("/v1/dreams/{dream_id}/tags", tag_library.save_selection, methods=["PUT"]),

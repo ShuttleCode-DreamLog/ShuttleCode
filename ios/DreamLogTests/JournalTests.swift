@@ -309,3 +309,32 @@ extension FoundationTests {
         await closeJournalApp(app)
     }
 }
+
+
+extension FoundationTests {
+    @Test func regeneratingTagSuggestionsUsesOptionalRequirementsAndPreservesLibrary() async throws {
+        let (app, identity, defaults, namespace) = try await journalApp()
+        defer { _ = identity.delete(); defaults.removePersistentDomain(forName: namespace) }
+        let library = TagLibraryModel()
+        library.tags = [LibraryTag(id: "kept", text: "Family", color: "sage")]
+        let previous = library.suggestions
+        enqueue([(200, Data(#"{"suggestions":["Nature","Joy"]}"#.utf8))])
+        await library.regenerate(app, requirements: "")
+        let request = try #require(lastRequest())
+        #expect(request.url?.path() == "/v1/tag-library/suggestions")
+        #expect(request.httpMethod == "POST")
+        #expect(sentBody(request)?["requirements"] as? String == "")
+        #expect(sentBody(request)?["previous"] as? [String] == previous)
+        #expect(library.suggestions == ["Nature", "Joy"])
+        #expect(library.tags.map(\.id) == ["kept"])
+        enqueue([(502, Data(#"{"error":"provider_unavailable","message":"Try again."}"#.utf8))])
+        await library.regenerate(app, requirements: "Places only")
+        #expect(sentBody(try #require(lastRequest()))?["requirements"] as? String == "Places only")
+        #expect(library.suggestions == ["Nature", "Joy"] && library.suggestionError == "Try again.")
+        #expect(!library.generating && !library.busy)
+        app.noticeSeen = false
+        await library.regenerate(app, requirements: "Do not send")
+        #expect(sentBody(try #require(lastRequest()))?["requirements"] as? String == "Places only")
+        await closeJournalApp(app)
+    }
+}

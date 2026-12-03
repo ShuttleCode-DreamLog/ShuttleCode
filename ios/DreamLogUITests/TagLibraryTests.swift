@@ -83,3 +83,46 @@ final class TagLibraryTests: XCTestCase {
         app.buttons["cancelJournal"].tap()
     }
 }
+
+
+extension TagLibraryTests {
+    func testRegenerateSuggestionsDialogCanBeCanceled() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let acknowledge = app.buttons["I acknowledge this notice"]
+        if app.staticTexts["Privacy notice"].waitForExistence(timeout: 3) {
+            for _ in 0..<5 where !acknowledge.isHittable { app.swipeUp() }
+            acknowledge.tap()
+        }
+        XCTAssertTrue(app.buttons["tab_journal"].waitForExistence(timeout: 10))
+        app.buttons["tab_journal"].tap()
+        app.buttons["tab_add"].tap()
+        let addTag = app.buttons["addTag"]
+        for _ in 0..<4 where !addTag.isHittable { app.swipeUp() }
+        addTag.tap()
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: app.buttons["tagLibraryDone"])
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        app.buttons["Suggested tags"].tap()
+        let regenerate = app.buttons["regenerateTagSuggestions"]
+        XCTAssertTrue(regenerate.waitForExistence(timeout: 5))
+        let suggestions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "suggestedTag_"))
+        let previous = suggestions.allElementsBoundByIndex.map(\.identifier)
+        regenerate.tap()
+        XCTAssertTrue(app.alerts["Regenerate suggested tags"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.alerts.buttons.matching(identifier: "confirmTagRegeneration").firstMatch.isEnabled)
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(suggestions.allElementsBoundByIndex.map(\.identifier), previous)
+        regenerate.tap()
+        app.alerts.textFields.firstMatch.typeText("Suggest English place tags, one or two words each.")
+        let dialog = XCTAttachment(screenshot: app.screenshot())
+        dialog.name = "Regenerate suggested tags dialog"
+        dialog.lifetime = .keepAlways
+        add(dialog)
+        XCTAssertTrue(app.alerts.buttons.matching(identifier: "confirmTagRegeneration").firstMatch.isEnabled)
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(suggestions.allElementsBoundByIndex.map(\.identifier), previous)
+        app.buttons["tagLibraryCancel"].tap()
+        app.buttons["cancelJournal"].tap()
+    }
+}

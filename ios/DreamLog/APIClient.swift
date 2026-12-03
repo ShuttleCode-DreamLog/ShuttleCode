@@ -181,6 +181,9 @@ final class APIClient {
     func loadTagLibrary() async -> Result<TagLibraryResponse, APIError> {
         decode(await response(method: "GET", path: "v1/tag-library"))
     }
+    func regenerateTagSuggestions(requirements: String, previous: [String]) async -> Result<TagSuggestionsResponse, APIError> {
+        await send("POST", "v1/tag-library/suggestions", TagSuggestionsRequest(requirements: requirements, previous: previous))
+    }
     func createLibraryTag(_ text: String) async -> Result<LibraryTag, APIError> {
         let result: Result<LibraryTagResponse, APIError> = await send("POST", "v1/tag-library", LibraryTagName(text: text))
         return result.map(\.tag)
