@@ -9,7 +9,6 @@ private final class SessionDelegate: NSObject, URLSessionDelegate, Sendable {
     }
 }
 
-@MainActor
 final class APIClient {
     let baseURL: URL
     let configuration: URLSessionConfiguration
@@ -26,15 +25,15 @@ final class APIClient {
         self.identity = identity
         self.configuration = configuration
         configuration.timeoutIntervalForRequest = 60
+        // A session copies its configuration when created, so one configuration serves both limits in turn.
+        configuration.timeoutIntervalForResource = 180
+        let streamChannel = AsyncStream<Void>.makeStream()
+        streamingInvalidation = streamChannel.stream
+        streaming = URLSession(configuration: configuration, delegate: SessionDelegate(invalidated: streamChannel.continuation), delegateQueue: nil)
         configuration.timeoutIntervalForResource = 60
         let channel = AsyncStream<Void>.makeStream()
         invalidation = channel.stream
         session = URLSession(configuration: configuration, delegate: SessionDelegate(invalidated: channel.continuation), delegateQueue: nil)
-        let long = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        long.timeoutIntervalForResource = 180
-        let streamChannel = AsyncStream<Void>.makeStream()
-        streamingInvalidation = streamChannel.stream
-        streaming = URLSession(configuration: long, delegate: SessionDelegate(invalidated: streamChannel.continuation), delegateQueue: nil)
     }
     func cancelAndWait() async {
         noticeAcknowledged = false
@@ -108,8 +107,11 @@ final class APIClient {
         await response(method: "DELETE", path: "v1/dreams/\(id)", empty: true).map { _ in () }
     }
     func deleteMe() async -> Result<Void, APIError> { await response(method: "DELETE", deleting: true).map { _ in () } }
-    func loadMemories(offset: Int = 0) async -> Result<MemoryPage, APIError> {
-        decode(await response(method: "GET", path: "v1/memories", query: [URLQueryItem(name: "offset", value: String(offset))]))
+    func loadMemories(offset: Int = 0, query: String = "") async -> Result<MemoryPage, APIError> {
+        let paging = [URLQueryItem(name: "offset", value: String(offset))]
+        if query.isEmpty { return decode(await response(method: "GET", path: "v1/memories", query: paging)) }
+        guard let body = try? JSONEncoder().encode(["query": query]) else { return .failure(.decoding) }
+        return decode(await response(method: "POST", path: "v1/memories/search", query: paging, body: body))
     }
     func loadMemory(_ id: String) async -> Result<Memory, APIError> {
         let result: Result<MemoryResponse, APIError> = decode(await response(method: "GET", path: "v1/memories/\(id)"))
@@ -164,12 +166,34 @@ final class APIClient {
         let result: Result<TaskResponse, APIError> = decode(await response(method: "POST", path: "v1/tasks/\(id)/retry"))
         return result.map(\.task)
     }
+    func loadTagLibrary() async -> Result<TagLibraryResponse, APIError> {
+        decode(await response(method: "GET", path: "v1/tag-library"))
+    }
+    func createLibraryTag(_ text: String) async -> Result<LibraryTag, APIError> {
+        let result: Result<LibraryTagResponse, APIError> = await send("POST", "v1/tag-library", LibraryTagName(text: text))
+        return result.map(\.tag)
+    }
+    func renameLibraryTag(_ id: String, text: String) async -> Result<TagLibraryResponse, APIError> {
+        await send("PUT", "v1/tag-library/\(id)", LibraryTagName(text: text))
+    }
+    func deleteLibraryTag(_ id: String) async -> Result<Void, APIError> {
+        (await response(method: "DELETE", path: "v1/tag-library/\(id)")).map { _ in () }
+    }
+    func saveDreamTags(_ id: String, ids: [String]) async -> Result<Dream, APIError> {
+        let result: Result<DreamResponse, APIError> = await send("PUT", "v1/dreams/\(id)/tags", DreamTagSelection(tagIds: ids))
+        return result.map(\.dream)
+    }
     func loadAnalysis(_ dreamID: String) async -> Result<AnalysisResponse, APIError> {
         decode(await response(method: "GET", path: "v1/dreams/\(dreamID)/analysis"))
     }
     func refreshAnalysis(_ dreamID: String, refreshID: String) async -> Result<TaskInfo, APIError> {
         let result: Result<TaskResponse, APIError> = await send("POST", "v1/dreams/\(dreamID)/analysis/refresh", RefreshRequest(refreshId: refreshID))
         return result.map(\.task)
+    }
+    func chooseAnalysisNote(_ dreamID: String, memoryID: String, choice: String?) async -> Result<AnalysisResponse, APIError> {
+        let path = "v1/dreams/\(dreamID)/analysis/notes/\(memoryID)"
+        guard let choice else { return decode(await response(method: "DELETE", path: path)) }
+        return await send("PUT", path, ["choice": choice])
     }
     func loadConversation(_ dreamID: String) async -> Result<Conversation, APIError> {
         let result: Result<ConversationResponse, APIError> = decode(await response(method: "GET", path: "v1/dreams/\(dreamID)/conversation"))
@@ -237,28 +261,62 @@ final class APIClient {
                     if case .failed = event { return }
                 }
                 continuation.yield(.failed(.interrupted))
-            } catch {
-                let code = (error as? URLError)?.code
-                let failed: APIError = switch code {
+            } catch let error as URLError {
+                let failed: APIError = switch error.code {
                 case .cancelled: .interrupted
                 case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet,
                      .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
                      .serverCertificateNotYetValid, .secureConnectionFailed: .notSent
-                default: error is CancellationError ? .interrupted : .noAnswer
+                default: .noAnswer
                 }
                 continuation.yield(.failed(failed))
-            }
+            } catch { continuation.yield(.failed(Task.isCancelled ? .interrupted : .noAnswer)) }
         }
         continuation.onTermination = { _ in reading.cancel() }
         return events
+    }
+    // One element when the stream opens and one each time a task of this user settles (API.md, task changes), so a screen
+    // showing server work reads again only when that work changed. The streaming session's time limit ends a long wait and
+    // the stream opens again; a stream that cannot open ends the sequence, and pull to refresh still reads.
+    func taskChanges() -> AsyncStream<Void> {
+        let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        var request = URLRequest(url: baseURL.appending(path: "v1/tasks/changes"))
+        request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization")
+        let allowed = noticeAcknowledged && baseURL.scheme == "https"
+        let reading = Task { [streaming] in
+            defer { continuation.finish() }
+            guard allowed else { return }
+            while !Task.isCancelled {
+                let (bytes, response) = try await streaming.bytes(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+                do {
+                    for try await line in bytes.lines {
+                        if line.hasPrefix("event:") { continuation.yield(()) }
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+            }
+        }
+        continuation.onTermination = { _ in reading.cancel() }
+        return changes
     }
     func loadPatterns() async -> Result<PatternsResponse, APIError> { decode(await response(method: "GET", path: "v1/patterns")) }
     func loadTags() async -> Result<TagList, APIError> { decode(await response(method: "GET", path: "v1/tags")) }
     func labelPattern(_ groupID: String, _ value: PatternLabel) async -> Result<PatternsResponse, APIError> {
         await send("PUT", "v1/patterns/groups/\(groupID)/label", value)
     }
-    func dismissPattern(_ groupID: String, _ value: PatternDismissal) async -> Result<PatternsResponse, APIError> {
+    func removePatternDream(_ groupID: String, _ value: PatternDream) async -> Result<PatternsResponse, APIError> {
         await send("POST", "v1/patterns/groups/\(groupID)/dismiss", value)
+    }
+    func addPatternDream(_ groupID: String, _ value: PatternDream) async -> Result<PatternsResponse, APIError> {
+        await send("POST", "v1/patterns/groups/\(groupID)/dreams", value)
+    }
+    func createPattern(_ value: PatternCreation) async -> Result<PatternsResponse, APIError> {
+        await send("POST", "v1/patterns/groups", value)
+    }
+    func deletePattern(_ groupID: String) async -> Result<PatternsResponse, APIError> {
+        decode(await response(method: "DELETE", path: "v1/patterns/groups/\(groupID)"))
     }
     func splitPattern(_ groupID: String, _ value: PatternSplit) async -> Result<PatternsResponse, APIError> {
         await send("POST", "v1/patterns/groups/\(groupID)/split", value)

@@ -4,23 +4,15 @@ import UIKit
 // The prototype's header: a left-aligned serif title between the page's leading and trailing controls, on paper with a hairline.
 struct Header<Leading: View, Trailing: View>: View {
     let title: String
-    let onTitle: (() -> Void)?
     let leading: Leading
     let trailing: Trailing
-    init(_ title: String, onTitle: (() -> Void)? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title; self.onTitle = onTitle; self.leading = leading(); self.trailing = trailing()
+    init(_ title: String, @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title; self.leading = leading(); self.trailing = trailing()
     }
     var body: some View {
         HStack(spacing: 12) {
             leading
-            if let onTitle {
-                Button(action: onTitle) {
-                    HStack(spacing: 6) {
-                        titleText
-                        Image(systemName: "pencil").font(.callout).foregroundStyle(Color.muted)
-                    }
-                }.buttonStyle(.plain).accessibilityIdentifier("dreamTitle")
-            } else { titleText }
+            Text(title).font(.system(size: 29, design: .serif)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.6)
             Spacer(minLength: 0)
             trailing
         }
@@ -29,14 +21,11 @@ struct Header<Leading: View, Trailing: View>: View {
         .background(Color.paper.ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
     }
-    private var titleText: some View {
-        Text(title).font(.system(size: 29, design: .serif)).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.6)
-    }
 }
 
 extension Header where Leading == EmptyView {
-    init(_ title: String, onTitle: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
-        self.init(title, onTitle: onTitle, leading: { EmptyView() }, trailing: trailing)
+    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.init(title, leading: { EmptyView() }, trailing: trailing)
     }
 }
 extension Header where Leading == EmptyView, Trailing == EmptyView {
@@ -74,6 +63,34 @@ private struct Page<Header: View>: ViewModifier {
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .contentMargins(.bottom, aboveBar ? app.barHeight : 0, for: .scrollContent)
+            .gesture(KeyboardDismissal())
+    }
+}
+
+// SwiftUI has no tap-outside to put the keyboard away, and a SwiftUI tap on the page would also fire on the text input itself;
+// a UIKit tap that ignores touches inside text inputs, cancels nothing and runs beside every other gesture ends editing on
+// any other tap while buttons and rows under it still act.
+// It also waits for every other gesture to fail: a tap that a button takes leaves the keyboard alone, because putting it
+// away while that button presents a confirmation left the confirmation's buttons dead (Revert, 10 November 2026).
+private struct KeyboardDismissal: UIGestureRecognizerRepresentable {
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
+        let recognizer = UITapGestureRecognizer()
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UITapGestureRecognizer, context: Context) {
+        recognizer.view?.window?.endEditing(true)
+    }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let view = touch.view else { return true }
+            return !sequence(first: view, next: \.superview).contains { $0 is UITextInput }
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool { true }
     }
 }
 
@@ -81,18 +98,27 @@ extension View {
     func page(_ header: some View, aboveBar: Bool = true) -> some View { modifier(Page(header: header, aboveBar: aboveBar)) }
 }
 
-// The prototype's bottom bar: four screens and the + that opens the dream editor.
+// The prototype's bottom bar: four screens and the + that opens the dream editor, the note editor on Life notes, or since
+// 10 November 2026 the new-pattern sheet on Patterns (a title and the supporting dreams).
 struct BottomBar: View {
     @Environment(AppModel.self) private var app
     var body: some View {
+        let addsNote = app.tab == .notes && !app.showingHome
         HStack(alignment: .top, spacing: 0) {
             item("Journal", "list.bullet.rectangle.portrait", .journal)
             item("Pattern", "lightbulb", .patterns)
-            Button { app.newDream = EntryRoute(id: newID()) } label: {
+            Button {
+                switch (addsNote, app.tab == .patterns && !app.showingHome) {
+                case (true, _): app.newNote = EntryRoute(id: newID())
+                case (_, true): app.newPattern = true
+                default: app.newDream = EntryRoute(id: newID())
+                }
+            } label: {
                 VStack(spacing: 4) {
                     Image(systemName: "plus").font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
                         .frame(width: 42, height: 32).background(Color.sage, in: RoundedRectangle(cornerRadius: 12))
-                    Text("Add dream").font(.caption2).foregroundStyle(Color.muted)
+                    // Five equal columns leave about 74 points; a label that wrapped would make the whole bar taller.
+                    Text(addLabel).font(.caption2).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.muted)
                 }.frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain).accessibilityIdentifier("tab_add")
@@ -104,12 +130,22 @@ struct BottomBar: View {
         .overlay(alignment: .top) { Rectangle().fill(Color.line).frame(height: 1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { app.barHeight = $0 }
     }
+    // Life notes' + adds a note and Patterns' + makes a pattern by hand.
+    // Settings and Home keep the core action rather than the last tab's, which the screen would not show.
+    private var addLabel: String {
+        guard !app.showingHome else { return "Add dream" }
+        return switch app.tab {
+        case .notes: "Add life note"
+        case .patterns: "Add pattern"
+        case .journal, .settings: "Add dream"
+        }
+    }
     private func item(_ title: String, _ icon: String, _ tab: AppTab) -> some View {
         let active = app.tab == tab && !app.showingHome
         return Button { app.tab = tab; app.showingHome = false } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 22)).frame(height: 32)
-                Text(title).font(.caption2)
+                Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.6)
             }
             .foregroundStyle(active ? Color.sage : Color.muted)
             .frame(maxWidth: .infinity)

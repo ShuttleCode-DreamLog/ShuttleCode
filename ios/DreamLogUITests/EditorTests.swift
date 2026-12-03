@@ -55,35 +55,62 @@ final class EditorTests: XCTestCase {
         app.buttons["tab_journal"].tap()
         app.buttons["tab_add"].tap()
         let title = "UI dream \(UUID().uuidString)"
-        // The title lives in the header: tap it to name the dream before the first sentence names it.
-        let titleButton = app.buttons["dreamTitle"]
-        XCTAssertTrue(titleButton.waitForExistence(timeout: 5))
-        titleButton.tap()
-        let titleField = app.alerts.textFields.firstMatch
-        XCTAssertTrue(titleField.waitForExistence(timeout: 3))
-        titleField.typeText(title)
-        app.alerts.buttons["Save"].tap()
+        // The title box sits above the text: naming the dream there keeps the AI from naming it.
+        let titleField = app.textFields["dreamTitle"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
+        titleField.tap(); titleField.typeText(title)
         let journalEditor = app.textViews["journalText"]
         journalEditor.tap(); journalEditor.typeText("Original invented dream.")
         XCTAssertFalse(app.buttons["saveJournal"].exists)
-        app.buttons["Done"].tap()
+        app.buttons["saveDream"].tap()
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
         app.staticTexts[title].firstMatch.tap()
         XCTAssertTrue(app.buttons["Edit Dream"].waitForExistence(timeout: 5))
         app.buttons["Edit Dream"].tap()
         XCTAssertTrue(journalEditor.waitForExistence(timeout: 5))
         journalEditor.tap(); journalEditor.typeText(" Discard this edit.")
-        app.buttons["revertJournal"].tap()
-        app.buttons["Revert changes"].tap()
-        XCTAssertTrue(app.staticTexts["Original invented dream."].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Original invented dream. Discard this edit."].exists)
-        app.buttons["Done"].tap()
+        // Cancel with an edit asks, like a life note's; Discard drops the edit and closes the editor over the dream's page.
+        app.buttons["cancelJournal"].tap()
+        app.buttons["Discard"].tap()
+        XCTAssertTrue(journalEditor.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Edit Dream"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Original invented dream."].exists)
+        XCTAssertFalse(app.staticTexts["Original invented dream. Discard this edit."].exists)
         let deleteDream = app.buttons["Delete Dream"]
         for _ in 0..<10 where !(deleteDream.exists && deleteDream.isHittable) { app.swipeUp() }
+        // Delete Dream ends the page; the drawn bar covers the page's last stretch until it is scrolled to the end.
+        app.swipeUp()
         deleteDream.tap()
         let confirmDelete = app.sheets.firstMatch.buttons["Delete Dream"]
         if confirmDelete.waitForExistence(timeout: 3) { confirmDelete.tap() } else { app.buttons.matching(identifier: "Delete Dream").element(boundBy: 1).tap() }
         XCTAssertTrue(app.staticTexts["Journal"].waitForExistence(timeout: 10))
+    }
+
+    func testTappingOutsideTheTextPutsTheKeyboardAway() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let acknowledge = app.buttons["I acknowledge this notice"]
+        if app.staticTexts["Privacy notice"].waitForExistence(timeout: 3) {
+            for _ in 0..<4 where !(acknowledge.exists && acknowledge.isHittable) { app.swipeUp() }
+            acknowledge.tap()
+        }
+        XCTAssertTrue(app.buttons["tab_add"].waitForExistence(timeout: 10))
+        app.buttons["tab_add"].tap()
+        let text = app.textViews["journalText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        let editing = { (text.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        text.tap(); text.typeText("Keyboard check")
+        XCTAssertTrue(editing())
+        app.staticTexts["What do you remember?"].tap()
+        XCTAssertFalse(editing())
+        // A tap inside the text keeps editing rather than putting the keyboard away again.
+        text.tap()
+        XCTAssertTrue(editing())
+        text.typeText(" again")
+        XCTAssertTrue(editing())
+        app.buttons["Discard draft"].tap()
+        app.buttons["Delete entry"].tap()
+        XCTAssertTrue(app.buttons["tab_add"].waitForExistence(timeout: 5))
     }
 }

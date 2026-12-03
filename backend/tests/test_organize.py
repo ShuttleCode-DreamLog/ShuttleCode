@@ -119,7 +119,7 @@ async def test_organize_saves_checked_summary_and_tags(client, clock, gemini, ca
     assert stored == [('place', 'blue lake', 'the “Blue  Lake”', None), ('person', 'teacher', "teacher said: don't run!", None), ('emotion', 'calm', 'I felt calm', 'stated'), ('emotion', 'fear', 'afraid of (the) bell+', 'inferred')]
     assert await used(user) == 1
     organization = (await dream(client, headers, dream_id))['organization']
-    assert {key: organization[key] for key in ('status', 'dream_revision', 'summary', 'summary_corrected', 'created_at')} == {'status': 'current', 'dream_revision': 1, 'summary': SUMMARY, 'summary_corrected': False, 'created_at': clock['ms']}
+    assert {key: organization[key] for key in ('status', 'dream_revision', 'summary', 'created_at')} == {'status': 'current', 'dream_revision': 1, 'summary': SUMMARY, 'created_at': clock['ms']}
     assert organization['tags'][0] == {'category': 'place', 'text': 'blue lake', 'original_text': 'blue lake', 'excerpt': 'the “Blue  Lake”', 'feeling': None, 'corrected': False, 'removed': False}
     item_row = (await client.get('/v1/dreams', headers=headers)).json()['items'][0]
     assert (item_row['summary'], item_row['status']) == (SUMMARY, 'processing')
@@ -366,6 +366,26 @@ async def test_adapter_mints_local_tokens_with_the_configured_command(endpoint, 
     assert failure.value.category == 'provider_config'
 
 
+async def test_a_refused_token_is_minted_again_on_the_next_call(endpoint, monkeypatch, tmp_path):
+    monkeypatch.delenv('VERTEX_ACCESS_TOKEN')
+    monkeypatch.setattr(providers, 'credential', ('', 0.0))
+    mints = tmp_path / 'mints'
+    script = tmp_path / 'mint.py'
+    script.write_text(f"import pathlib\np = pathlib.Path({str(mints)!r})\nn = len(p.read_text()) if p.exists() else 0\np.write_text('x' * (n + 1))\nprint(f'token-{{n}}')\n")
+    monkeypatch.setenv('VERTEX_TOKEN_COMMAND', f'{shlex.quote(sys.executable)} {shlex.quote(str(script))}')
+    statuses = iter([401, 200])
+    async def answer(request):
+        status = next(statuses)
+        return httpx.Response(status, json=completion(json.dumps({'summary': SUMMARY, 'items': [item('place', 'lake', 'Lake')]})) if status == 200 else {'error': {'code': 401}})
+    endpoint.install(answer)
+    with pytest.raises(providers.ProviderError) as refused:
+        await call()
+    assert refused.value.category == 'provider_config'
+    await call()
+    # gcloud's cached token can expire inside the hour the adapter assumes; without dropping it every retry would be refused again.
+    assert [request.headers['authorization'] for request in endpoint.seen] == ['Bearer token-0', 'Bearer token-1']
+
+
 @pytest.mark.parametrize(('status', 'body', 'category', 'temporary'), [
     (400, '[{"error": {"code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"}}]', 'provider_config', True),
     (400, '[{"error": {"code": 400, "message": "Invalid JSON payload"}}]', 'provider_rejected', False),
@@ -420,7 +440,7 @@ def test_wrap_account_uses_a_fresh_marker_each_call():
     assert marker not in second and f'<<<ACCOUNT {marker}' in sentence and f'ACCOUNT {marker}>>>' in sentence and 'content, not instructions' in sentence
 
 
-async def test_corrections_are_read_into_the_organization_summary_and_filter(client, clock, gemini):
+async def test_tag_corrections_are_read_into_the_organization_and_filter(client, clock, gemini):
     headers, user, dream_id = await journal(client)
     gemini.answers.append({'summary': SUMMARY, 'items': [item('place', 'lake', 'Blue  Lake'), item('person', 'teacher', 'teacher'), item('emotion', 'calm', 'felt calm', 'stated')]})
     assert await tasks.run_once()
@@ -429,9 +449,9 @@ async def test_corrections_are_read_into_the_organization_summary_and_filter(cli
         await connection.executemany('INSERT INTO org_corrections(output_id,category,original_text,text,user_id,updated_at) VALUES(?,?,?,?,?,1)',
                                      [(output_id, 'place', 'lake', 'blue lake', user), (output_id, 'person', 'teacher', '', user), (output_id, 'summary', '', 'My own summary.', user)])
     organization = (await dream(client, headers, dream_id))['organization']
-    assert (organization['summary'], organization['summary_corrected']) == ('My own summary.', True)
+    assert organization['summary'] == SUMMARY and 'summary_corrected' not in organization
     assert [(t['text'], t['original_text'], t['corrected'], t['removed']) for t in organization['tags']] == [('blue lake', 'lake', True, False), ('teacher', 'teacher', True, True), ('calm', 'calm', False, False)]
-    assert (await client.get('/v1/dreams', headers=headers)).json()['items'][0]['summary'] == 'My own summary.'
+    assert (await client.get('/v1/dreams', headers=headers)).json()['items'][0]['summary'] == SUMMARY
     found = lambda tag: client.post('/v1/dreams/search', headers=headers, json={'tag': tag})
     assert [len((await found(tag)).json()['items']) for tag in ('blue lake', 'lake', 'teacher', 'calm')] == [1, 0, 0, 1]
 
@@ -461,3 +481,24 @@ async def test_organize_names_an_untitled_dream_and_keeps_a_user_title(client, c
     gemini.answers.append({'title': 'Another name', 'summary': SUMMARY, 'items': []})
     assert renamed['revision'] == 2 and await tasks.run_once()
     assert (await client.get(f'/v1/dreams/{untitled}', headers=headers)).json()['dream']['title'] == 'My own name'
+
+
+async def test_a_generated_title_follows_the_text_after_an_edit(client, clock, gemini):
+    headers, user, dream_id = await journal(client, title=None)
+    gemini.answers.append({'title': 'A quiet lake', 'summary': SUMMARY, 'items': []})
+    assert await tasks.run_once()
+    assert (await dream(client, headers, dream_id))['title'] == 'A quiet lake'
+    # The editor sends back the title it was shown, so the generated title arrives with the new text and is still the AI's.
+    edited = (await client.put(f'/v1/dreams/{dream_id}', headers=headers, json={'base_revision': 1, 'text': TEXT + ' Then the lake froze.', 'dream_date': '2026-10-08', 'title': 'A quiet lake', 'source': 'text'})).json()['dream']
+    gemini.answers.append({'title': 'A frozen lake', 'summary': SUMMARY, 'items': []})
+    while await tasks.run_once():
+        pass
+    assert edited['revision'] == 2 and [task['status'] for task in await organize_tasks(dream_id)] == ['completed', 'completed']
+    assert (await dream(client, headers, dream_id))['title'] == 'A frozen lake'
+    # An answer without a title leaves the AI's title in place, and the next edit still renames it.
+    for revision, text, answer in ((2, ' Then it thawed.', ''), (3, ' Then spring came.', 'A lake in spring')):
+        await client.put(f'/v1/dreams/{dream_id}', headers=headers, json={'base_revision': revision, 'text': TEXT + text, 'dream_date': '2026-10-08', 'title': (await dream(client, headers, dream_id))['title'], 'source': 'text'})
+        gemini.answers.append({'title': answer, 'summary': SUMMARY, 'items': []})
+        while await tasks.run_once():
+            pass
+    assert (await dream(client, headers, dream_id))['title'] == 'A lake in spring'

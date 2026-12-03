@@ -18,7 +18,7 @@ final class ScreensTests: XCTestCase {
     func refresh(_ app: XCUIApplication) {
         let top = app.scrollViews.firstMatch
         top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.1, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
-        sleep(3)
+        XCTAssertTrue(app.activityIndicators.firstMatch.waitForNonExistence(timeout: 15))
     }
     func testSkeletalScreens() {
         continueAfterFailure = true
@@ -30,7 +30,7 @@ final class ScreensTests: XCTestCase {
             acknowledge.tap()
         }
         XCTAssertTrue(app.buttons["typeDream"].waitForExistence(timeout: 15))
-        sleep(3)
+        XCTAssertTrue(app.activityIndicators.firstMatch.waitForNonExistence(timeout: 15))
         snapshot(app, "S00 Home")
         var seeded = false
         app.buttons["tab_notes"].tap()
@@ -50,21 +50,17 @@ final class ScreensTests: XCTestCase {
         app.buttons["tab_journal"].tap()
         for (title, text) in samples where !app.staticTexts[title].waitForExistence(timeout: 3) {
             app.buttons["tab_add"].tap()
-            let titleButton = app.buttons["dreamTitle"]
-            XCTAssertTrue(titleButton.waitForExistence(timeout: 5))
-            titleButton.tap()
-            let titleField = app.alerts.textFields.firstMatch
-            XCTAssertTrue(titleField.waitForExistence(timeout: 3))
-            titleField.typeText(title)
-            app.alerts.buttons["Save"].tap()
+            let titleField = app.textFields["dreamTitle"]
+            XCTAssertTrue(titleField.waitForExistence(timeout: 5))
+            titleField.tap(); titleField.typeText(title)
             let body = app.textViews["journalText"]
             body.tap(); body.typeText(text)
-            app.buttons["Done"].tap()
+            app.buttons["saveDream"].tap()
             XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 15))
             seeded = true
         }
         // The server's worker summarizes, analyzes, indexes and matches each dream in the background.
-        if seeded { sleep(100) }
+        if seeded { XCTAssertTrue(app.staticTexts["Synced · Summary on its way"].firstMatch.waitForNonExistence(timeout: 180)) }
         refresh(app)
         snapshot(app, "S01 Journal")
         app.buttons["Filter"].tap()
@@ -74,32 +70,31 @@ final class ScreensTests: XCTestCase {
 
         app.staticTexts["Night bridge"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Edit Dream"].waitForExistence(timeout: 10))
-        sleep(3)
+        XCTAssertTrue(app.activityIndicators.firstMatch.waitForNonExistence(timeout: 15))
         snapshot(app, "S03 Dream Detail 1")
         for page in 2...4 {
             app.swipeUp()
-            sleep(1)
             snapshot(app, "S03 Dream Detail \(page)")
         }
         app.buttons["Back"].firstMatch.tap()
 
         app.buttons["tab_patterns"].tap()
-        sleep(4)
+        XCTAssertTrue(app.buttons["List"].waitForExistence(timeout: 10))
         refresh(app)
         snapshot(app, "S10 Garden")
         app.buttons["List"].tap()
-        sleep(1)
-        snapshot(app, "S06 Patterns")
         let card = app.buttons["patternCard"].firstMatch
-        if card.exists {
+        let found = card.waitForExistence(timeout: 5)
+        snapshot(app, "S06 Patterns")
+        if found {
             card.tap()
-            sleep(1)
+            XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 5))
             snapshot(app, "S06 Pattern")
-            let correct = app.buttons["Correct this pattern"]
-            for _ in 0..<5 where !(correct.exists && correct.isHittable) { app.swipeUp() }
-            correct.tap()
-            sleep(1)
-            snapshot(app, "S06 Correct this pattern")
+            app.buttons["Split"].tap()
+            XCTAssertTrue(app.staticTexts["Split pattern"].waitForExistence(timeout: 5))
+            snapshot(app, "S06 Split pattern")
+            app.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Split pattern"].waitForNonExistence(timeout: 5))
             app.buttons["Back"].firstMatch.tap()
         }
 

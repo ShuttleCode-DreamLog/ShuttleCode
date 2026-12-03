@@ -300,7 +300,7 @@ async def test_decision_checks_and_no_merging(client, clock, ai):
     await dream(client, headers, user, 'zebra')
     assert not await db.rwdb.execute_fetchall('SELECT 1 FROM pattern_memberships WHERE dream_id=?', (unlabeled,))
     provenance = await db.rwdb.execute_fetchall('SELECT model,instruction_version FROM pattern_memberships WHERE user_id=? UNION SELECT model,instruction_version FROM pattern_groups WHERE user_id=?', (user, user))
-    assert {tuple(row) for row in provenance} <= {('test-text-model', 'match-1'), ('test-text-model', 'findings-1')}
+    assert {tuple(row) for row in provenance} <= {('test-text-model', 'match-2'), ('test-text-model', 'findings-2')}
 
 
 async def test_findings_counts_thresholds_and_trend(client, clock, ai):
@@ -341,11 +341,18 @@ async def test_refresh_number_check_no_repeat_and_one_more_try(client, clock, ai
         await patterns.clear_group_texts(connection, finding['group_id'])
         await patterns.schedule_refresh(connection, user)
     await run_all()
+    # The group keeps its name while the refresh fails, and a group with a name gets no second paid try (wiki 4.8.6, step 5).
     plain = (await found(client, headers))['findings'][0]
-    assert (plain['label'], plain['explanation'], plain['status'], await text_units(user)) == (None, 'Found in 3 recorded dreams.', 'current', units + 2)
+    assert (plain['label'], plain['explanation'], plain['status'], await text_units(user)) == ('theme exam', 'Found in 3 recorded dreams.', 'current', units + 1)
+    await db.rwdb.execute('UPDATE pattern_groups SET label=NULL,description=NULL,evidence_key=NULL,tried_key=NULL WHERE id=?', (finding['group_id'],))
+    async with db.tx() as connection:
+        await patterns.schedule_refresh(connection, user)
+    await run_all()
+    nameless = (await found(client, headers))['findings'][0]
+    assert (nameless['label'], nameless['status'], await text_units(user)) == (None, 'current', units + 3)
     await found(client, headers)
     await found(client, headers)
-    assert len(await tasks_of('refresh_findings', user=user)) == refreshes + 1
+    assert len(await tasks_of('refresh_findings', user=user)) == refreshes + 2
 
 
 async def test_refresh_combining_and_group_deletion(client, clock, ai):
@@ -382,21 +389,21 @@ async def test_edit_delete_and_exclusion_invalidate_findings(client, clock, ai):
     await client.put(f'/v1/dreams/{third}', headers=headers, json={'base_revision': 1, 'text': 'Now a different account.', 'dream_date': '2026-10-10'})
     edited = (await found(client, headers))['findings'][0]
     assert (edited['status'], edited['explanation'], edited['supporting_dreams']) == ('refreshing', None, 2) and third not in [e['dream_id'] for e in edited['examples']]
+    # The label, description and member texts still describe the members that remain, so they stay until the refresh rewrites them (6 November 2026).
     group = (await db.rwdb.execute_fetchall('SELECT * FROM pattern_groups WHERE id=?', (finding['group_id'],)))[0]
-    assert (group['label'], group['description'], group['explanation']) == (None, None, None)
-    assert not await db.rwdb.execute_fetchall("SELECT 1 FROM pattern_memberships WHERE shared_element IS NOT NULL AND group_id=?", (finding['group_id'],))
+    assert (group['label'], group['description'], group['explanation'], edited['label']) == ('zebra marker theme', 'zebra marker described', None, 'zebra marker theme')
+    assert await db.rwdb.execute_fetchall("SELECT 1 FROM pattern_memberships WHERE shared_element IS NOT NULL AND group_id=?", (finding['group_id'],))
     await client.put(f'/v1/patterns/groups/{finding["group_id"]}/label', headers=headers, json={'label': 'Mine'})
     await client.delete(f'/v1/dreams/{second}', headers=headers)
     small = await db.rwdb.execute_fetchall('SELECT label,description,explanation,user_label FROM pattern_groups WHERE id=?', (finding['group_id'],))
-    assert tuple(small[0]) == (None, None, None, 'Mine') and (await found(client, headers))['findings'] == []
-    assert not await db.rwdb.execute_fetchall("SELECT 1 FROM pattern_groups WHERE label LIKE '%marker%' OR description LIKE '%marker%' OR explanation LIKE '%marker%'")
-    assert not await db.rwdb.execute_fetchall("SELECT 1 FROM pattern_memberships WHERE shared_element LIKE '%marker%' OR difference LIKE '%marker%'")
+    assert tuple(small[0]) == ('zebra marker theme', 'zebra marker described', None, 'Mine') and (await found(client, headers))['findings'] == []
     headers, user = person()
     dreams_ = [await dream(client, headers, user, 'dog', f'2026-10-0{day}') for day in (1, 2, 3)]
     await run_all()
     excluded_group = (await found(client, headers))['findings'][0]['group_id']
     await client.put(f'/v1/dreams/{dreams_[0]}/permissions', headers=headers, json={'patterns': False})
-    assert tuple((await db.rwdb.execute_fetchall('SELECT label,description,explanation FROM pattern_groups WHERE id=?', (excluded_group,)))[0]) == (None, None, None)
+    excluded_row = (await db.rwdb.execute_fetchall('SELECT label,description,explanation FROM pattern_groups WHERE id=?', (excluded_group,)))[0]
+    assert excluded_row['label'] and excluded_row['description'] and excluded_row['explanation'] is None
     excluded = await found(client, headers)
     assert excluded['findings'][0]['supporting_dreams'] == 2 and excluded['eligible_dreams'] == 2 and dreams_[0] not in [e['dream_id'] for e in excluded['findings'][0]['examples']]
     calls = len(ai.calls)
@@ -434,17 +441,10 @@ async def test_dismissal_constraint_notes_and_repeats(client, clock, ai):
     assert label is not None and (await db.rwdb.execute_fetchall('SELECT label FROM pattern_groups WHERE id=?', (group_id,)))[0][0] == label
     assert len(await tasks_of('refresh_findings', user=user)) == refreshes
     await dream(client, headers, user, 'teacher')
-    offered = [call for call in ai.calls if call.name == 'matching'][-1]
-    assert 'Two different teachers.' in offered.content and 'Two different teachers.' not in offered.instruction
+    # Correction notes are never sent to the AI (10 November 2026).
+    assert all('Two different teachers.' not in call.content + call.instruction for call in ai.calls)
     finding = next(f for f in (await found(client, headers))['findings'] if f['group_id'] == group_id)
     assert finding['notes'] == ['Two different teachers.'] and finding['dismissal_notes'] == [{'dream_id': a, 'note': 'Two different teachers.'}]
-    await client.put(f'/v1/dreams/{a}/permissions', headers=headers, json={'patterns': False})
-    await dream(client, headers, user, 'teacher')
-    assert 'Two different teachers.' not in [call for call in ai.calls if call.name == 'matching'][-1].content
-    await client.put(f'/v1/dreams/{a}/permissions', headers=headers, json={'patterns': True})
-    await run_all()
-    await dream(client, headers, user, 'teacher')
-    assert 'Two different teachers.' in [call for call in ai.calls if call.name == 'matching'][-1].content
     await client.post(url, headers=headers, json={'dream_id': a, 'note': ''})
     cleared = next(f for f in (await found(client, headers))['findings'] if f['group_id'] == group_id)
     assert (cleared['notes'], cleared['dismissal_notes']) == ([], []) and await db.rwdb.execute_fetchall("SELECT 1 FROM pattern_corrections WHERE dream_id=? AND kind='dismissed'", (a,))
@@ -718,6 +718,10 @@ async def test_search_narrows_by_every_tag_then_ranks_by_meaning(client, clock, 
     # The lake dream by meaning first, then the dream that only carries the words and has no vector; the train dream is too far.
     assert found['ranked'] and [(item['id'], item['similarity'] is not None) for item in found['items']] == [(lake, True), (spoken, False)]
     assert found['items'][0]['similarity'] > 0.5
+    first = (await client.post('/v1/dreams/search?limit=1', headers=headers, json={'query': 'quiet lake'})).json()
+    second = (await client.post('/v1/dreams/search?limit=1&offset=1', headers=headers, json={'query': 'quiet lake'})).json()
+    assert first['has_more'] and [item['id'] for item in first['items']] == [lake] and first['items'][0]['preview']
+    assert not second['has_more'] and [item['id'] for item in second['items']] == [spoken] and second['items'][0]['preview']
     assert [i['id'] for i in (await client.post('/v1/dreams/search', headers=headers, json={'tags': ['lake']})).json()['items']] == [lake]
     assert (await client.post('/v1/dreams/search', headers=headers, json={'tags': ['lake', 'train']})).json()['items'] == []
     assert [i['id'] for i in (await client.post('/v1/dreams/search', headers=headers, json={'query': 'quiet lake', 'tags': ['LAKE ']})).json()['items']] == [lake]
@@ -726,3 +730,102 @@ async def test_search_narrows_by_every_tag_then_ranks_by_meaning(client, clock, 
     literal = (await client.post('/v1/dreams/search', headers=headers, json={'query': 'quiet lake'})).json()
     # The frozen clock gives both dreams one creation time, so their literal order comes down to their random IDs.
     assert not literal['ranked'] and sorted(i['id'] for i in literal['items']) == sorted([spoken, lake]) and {i['similarity'] for i in literal['items']} == {None}
+
+
+async def test_a_lost_member_keeps_the_name_and_quoted_evidence_still_counts(client, clock, ai):
+    headers, user = person()
+    await dream(client, headers, user, 'lake')
+    await dream(client, headers, user, 'lake')
+    third = await dream(client, headers, user, 'lake')
+    group_id = (await found(client, headers))['findings'][0]['group_id']
+    ai.findings = lambda content: {'groups': [dict(entry, label='lakes again') for entry in sensible_findings(content)['groups']]}
+    await client.delete(f'/v1/dreams/{third}', headers=headers)
+    kept = (await found(client, headers))['findings'][0]
+    assert (kept['label'], kept['status'], kept['explanation'], kept['supporting_dreams']) == ('theme lake', 'refreshing', None, 2)
+    assert all(example['shared_element'] for example in kept['examples'])
+    await run_all()
+    renamed = (await found(client, headers))['findings'][0]
+    assert (renamed['label'], renamed['status']) == ('lakes again', 'current')
+    instruction = [call for call in ai.calls if call.name == 'findings'][-1].instruction
+    assert 'G label' in instruction and 'E label' in instruction
+    # A group without any texts, as one cleared before 6 November 2026, is named although the model quotes the excerpt, or wraps the labels, as evidence.
+    def quoting(content):
+        answer = sensible_findings(content)
+        for entry in answer['groups']:
+            block = next(block for block in content.split('\n\n') if block.startswith(entry['group'] + ':'))
+            excerpts = re.findall(r'^E\d+: .*?\. Excerpt: (.*)$', block, re.M)
+            for member, excerpt in zip(entry['members'], excerpts):
+                member['evidence'] = excerpt.upper() if member['evidence'] == 'E1' else f"evidence {member['evidence']}:"
+            entry['group'] = f"group {entry['group']}"
+            entry['label'] = 'quoted lakes'
+        return answer
+    ai.findings = quoting
+    await db.rwdb.execute('UPDATE pattern_groups SET label=NULL,description=NULL,evidence_key=NULL,tried_key=NULL WHERE id=?', (group_id,))
+    await db.rwdb.execute('UPDATE pattern_memberships SET shared_element=NULL,difference=NULL WHERE group_id=?', (group_id,))
+    async with db.tx() as connection:
+        await patterns.schedule_refresh(connection, user)
+    await run_all()
+    named = (await found(client, headers))['findings'][0]
+    assert (named['label'], named['status']) == ('quoted lakes', 'current') and all(example['shared_element'] == 'shared situation' for example in named['examples'])
+
+
+async def test_a_dismissed_pattern_is_hidden_and_never_offered_again(client, clock, ai):
+    headers, user = person()
+    a, b, c = [await dream(client, headers, user, 'teacher') for _ in range(3)]
+    group_id = (await found(client, headers))['findings'][0]['group_id']
+    assert (await client.delete(f'/v1/patterns/groups/{group_id}', headers=credential())).status_code == 404
+    response = await client.delete(f'/v1/patterns/groups/{group_id}', headers=headers)
+    assert response.status_code == 200 and group_id not in [finding['group_id'] for finding in response.json()['findings']]
+    for path, body in (('label', {'label': 'x'}), ('dreams', {'dream_id': a}), ('split', {'dream_ids': [a]})):
+        assert (await client.request('PUT' if path == 'label' else 'POST', f'/v1/patterns/groups/{group_id}/{path}', headers=headers, json=body)).status_code == 404
+    assert (await client.delete(f'/v1/patterns/groups/{group_id}', headers=headers)).status_code == 404
+    calls = len(ai.calls)
+    await dream(client, headers, user, 'teacher')
+    assert all('teacher' not in call.content.split('Candidate groups:')[1] for call in ai.calls[calls:] if call.name == 'matching')
+    assert len(await db.rwdb.execute_fetchall('SELECT 1 FROM dreams WHERE id IN (?,?,?)', (a, b, c))) == 3
+    assert all(finding['group_id'] != group_id for finding in (await found(client, headers))['findings'])
+
+
+async def test_adding_a_dream_by_hand_needs_no_tag(client, clock, ai):
+    headers, user = person()
+    a, b, c = [await dream(client, headers, user, 'teacher') for _ in range(3)]
+    group_id = (await found(client, headers))['findings'][0]['group_id']
+    url = f'/v1/patterns/groups/{group_id}/dreams'
+    await client.post(f'/v1/patterns/groups/{group_id}/dismiss', headers=headers, json={'dream_id': a})
+    await run_all()
+    added = await client.post(url, headers=headers, json={'dream_id': a})
+    assert added.status_code == 200 and next(f for f in added.json()['findings'] if f['group_id'] == group_id)['supporting_dreams'] == 3
+    assert not await db.rwdb.execute_fetchall('SELECT 1 FROM pattern_separations WHERE ? IN (dream_id,other_dream_id) UNION ALL SELECT 1 FROM pattern_corrections WHERE dream_id=?', (a, a))
+    untagged = await journal(client, headers, 'A dream with no tags yet.')
+    finding = next(f for f in (await client.post(url, headers=headers, json={'dream_id': untagged})).json()['findings'] if f['group_id'] == group_id)
+    hand = next(example for example in finding['examples'] if example['dream_id'] == untagged)
+    assert (finding['supporting_dreams'], finding['status'], hand['description'], hand['excerpt']) == (4, 'refreshing', 'Added by you', 'A dream with no tags yet.')
+    await run_all()
+    refreshed = next(f for f in (await found(client, headers))['findings'] if f['group_id'] == group_id)
+    assert refreshed['status'] == 'current' and 'A dream with no tags yet.' in [call for call in ai.calls if call.name == 'findings'][-1].content
+    await client.post(f'/v1/patterns/groups/{group_id}/dismiss', headers=headers, json={'dream_id': untagged})
+    assert not await db.rwdb.execute_fetchall('SELECT 1 FROM pattern_dreams WHERE dream_id=?', (untagged,))
+    assert (await client.post(url, headers=headers, json={'dream_id': b})).status_code == 409
+    closed = await journal(client, headers, 'Private.', permissions={'analysis': False})
+    assert (await client.post(url, headers=headers, json={'dream_id': closed})).status_code == 409
+    assert (await client.post(url, headers=headers, json={'dream_id': str(uuid4())})).status_code == 404
+    assert (await client.post(url, headers=credential(), json={'dream_id': a})).status_code == 404
+
+
+async def test_a_pattern_made_by_hand_keeps_its_name(client, clock, ai):
+    headers, user = person()
+    a = await dream(client, headers, user, 'teacher')
+    b = await journal(client, headers, 'Untagged account one.')
+    c = await journal(client, headers, 'Untagged account two.')
+    url = '/v1/patterns/groups'
+    for body, status in (({'label': ' ', 'dream_ids': [a, b]}, 400), ({'label': 'x' * 61, 'dream_ids': [a, b]}, 413), ({'label': 'Mine', 'dream_ids': [a, a]}, 400),
+                         ({'label': 'Mine', 'dream_ids': [a, str(uuid4())]}, 404)):
+        assert (await client.post(url, headers=headers, json=body)).status_code == status
+    assert (await client.post(url, headers=credential(), json={'label': 'Mine', 'dream_ids': [b, c]})).status_code == 404
+    made = await client.post(url, headers=headers, json={'label': 'School and trains', 'dream_ids': [a, b, c]})
+    assert made.status_code == 200
+    finding = next(f for f in made.json()['findings'] if f['label'] == 'School and trains')
+    assert (finding['label_corrected'], finding['supporting_dreams'], finding['status']) == (True, 3, 'refreshing')
+    await run_all()
+    after = next(f for f in (await found(client, headers))['findings'] if f['group_id'] == finding['group_id'])
+    assert (after['label'], after['status']) == ('School and trains', 'current') and after['explanation']

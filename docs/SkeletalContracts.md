@@ -15,7 +15,7 @@ This page is the agreement between the backend and the iOS app for the Skeletal 
 | Include life notes in a dream's analysis | `memory` entries in `analysis.context` | Implemented: "Information used for this analysis" lists and opens the notes; the history switch is also on Life Notes |
 | Exclude a dream or note from AI use | Dream: `PUT /v1/dreams/{id}/permissions`. Note: `allow_analysis` in `PUT /v1/memories/{id}` | Implemented: "Keep out of AI processing" and the six switches on Dream Detail; "Allow AI use" on notes |
 | Recurring patterns with counts and evidence | `GET /v1/patterns` | Implemented: Patterns tab, List and Garden views |
-| Rename, dismiss, split a pattern | `PUT /v1/patterns/groups/{id}/label`, `POST …/dismiss`, `POST …/split` | Implemented: "Correct this pattern" on each finding |
+| Rename, dismiss, split a pattern | `PUT /v1/patterns/groups/{id}/label`, `DELETE /v1/patterns/groups/{id}`, `POST …/split`; supporting dreams with `POST …/dismiss` and `POST …/dreams` | Implemented: Rename, Split and Dismiss buttons on the pattern page, Edit beside Supporting dreams (10 November 2026) |
 | Ask a follow-up question for a dream | `GET /v1/dreams/{id}/conversation`, `POST …/conversation/messages` (streamed), `POST …/conversation/restart` ([API.md](API.md#discussion)) | Implemented: "Conversation analysis" on Dream Detail, Start afresh |
 | Save a fact from the discussion | The reply's `offer`, then the ordinary `PUT /v1/memories/{id}` | Implemented: "Remember in profile" (and "Add to dream") on every message the user wrote, with the offer hint |
 
@@ -24,7 +24,7 @@ This page is the agreement between the backend and the iOS app for the Skeletal 
 1. The backend ships a route with its tests and a `curl` check first, then moves its row in [API.md](API.md) from this page to "implemented". The app adds its Swift types against that.
 2. JSON keys are snake_case and timestamps are Unix milliseconds. The app decodes with `convertFromSnakeCase` and `millisecondsSince1970`, so Swift properties are the camelCase form of the keys below.
 3. The app ignores fields it does not know, but a missing or mistyped field fails decoding. The backend therefore adds a field before the app requires it. New Swift enums carry an `unknown` case so a new server value never breaks decoding.
-4. There is no push and no polling timer. A screen's `load()` reads its records, including their tasks, when the view opens, when the app returns to the foreground and on pull to refresh (wiki 4.4.6). After a changing request the app uses the record in its response.
+4. There is no polling timer. A screen's `load()` reads its records, including their tasks, when the view opens, when the app returns to the foreground and on pull to refresh (wiki 4.4.6); while it shows server work in progress it also reads again on each event of `GET /v1/tasks/changes` (API.md). After a changing request the app uses the record in its response.
 5. Every route requires `Authorization: Bearer <user_id>`, and IDs of another user answer 404.
 
 ## Errors the Skeletal routes add (wiki 4.2.3)
@@ -55,7 +55,7 @@ Implemented on the server; see [API.md](API.md#ai-tasks). The app has the target
 | `status` | string | `waiting`, `running`, `completed`, `failed`, `canceled`, `obsolete` |
 | `error_code` | string or null | Set when `failed`, or `waiting` after a failed attempt |
 
-`POST /v1/tasks/{task_id}/retry`, no body: 200 with `task`. A `waiting` or `running` task is returned unchanged; a `failed` one checks the cap (429) and returns to `waiting`. 409 `invalid_state` for `completed`, `canceled` or `obsolete`. There is no route that lists tasks: each record's read returns the tasks that concern it.
+`POST /v1/tasks/{task_id}/retry`, no body: 200 with `task`. A `waiting` or `running` task is returned unchanged; a `failed` one checks the cap (429) and returns to `waiting`. 409 `invalid_state` for `completed`, `canceled` or `obsolete`. There is no route that lists tasks: each record's read returns the tasks that concern it, and `GET /v1/tasks/changes` only says that one settled.
 
 Error codes with their own wording in the app (wiki 4.4.6): `cap_reached` and `ceiling_reached` (name the 00:00 UTC reset in local time), `rate_limited`, `provider_config`, and `provider_refused` (worded per kind of work; a refused organization or analysis is explained on the dream's screen and leaves no mark on the journal row). Any other code: "could not be completed" with retry.
 
@@ -74,7 +74,6 @@ Implemented on the server; see [API.md](API.md#summary-and-tags). The app has th
   "status": "current",
   "dream_revision": 2,
   "summary": "A night walk by a blue lake.",
-  "summary_corrected": false,
   "tags": [
     {"category": "place", "text": "blue lake", "original_text": "lake", "excerpt": "by a blue lake",
      "feeling": null, "corrected": true, "removed": false}
@@ -104,11 +103,11 @@ Implemented on the server; see [API.md](API.md#dream-permissions). The app has t
 
 `PUT /v1/dreams/{dream_id}/permissions` with any of `transcription`, `analysis`, `discussion`, `history`, `patterns`, `visuals` (booleans, each optional): 200 with `dream`. Only the fields sent change; the revision is not raised. The app's "Keep out of AI processing" control sends all six as false; turning it off sends nothing (wiki 4.5.8). The dream save keeps ignoring `permissions` after the first save.
 
-## Summary and tag corrections (wiki 4.5.3)
+## Tag corrections (wiki 4.5.3)
 
-Implemented on the server at the user's request on 15 October 2026, although the story map has no card for it; see [API.md](API.md#correcting-the-summary-and-tags). The app offers Correct summary and, per tag, Rename, Remove and Restore.
+Implemented on the server at the user's request on 15 October 2026, although the story map has no card for it; see [API.md](API.md#correcting-the-tags). The app offers, per tag, Rename, Remove and Restore. Summary corrections were removed at the user's request on 6 November 2026: the summary is only the AI's.
 
-`PUT /v1/dreams/{dream_id}/corrections` with `category` (`summary` or a tag category), `original_text` (for a tag), `text` (empty removes a tag; must not be empty for `summary`): 200 with `dream`. 409 `invalid_state` without a current organization, 400 when `original_text` matches no tag. Sending a tag's original text restores it. The story map has no card of its own for this; see open questions.
+`PUT /v1/dreams/{dream_id}/corrections` with a tag `category`, `original_text` and `text` (empty removes the tag; `summary` is refused with 400): 200 with `dream`. 409 `invalid_state` without a current organization, 400 when `original_text` matches no tag. Sending a tag's original text restores it. The story map has no card of its own for this; see open questions.
 
 ## Analysis (wiki 4.6.5)
 
@@ -121,7 +120,7 @@ Implemented on the server; see [API.md](API.md#analysis). The app shows the anal
 ```json
 "analysis": {
   "id": "c2d4…", "status": "current", "dream_revision": 2,
-  "sections": [{"kind": "waking_life_connections", "text": "…", "citations": ["DREAM", "M1"]}],
+  "sections": [{"kind": "waking_life", "text": "…", "citations": ["DREAM", "M1"]}],
   "withheld": 0,
   "context": [
     {"label": "DREAM", "kind": "dream", "source_id": "9f1e…", "source_revision": 2, "source_date": "2026-10-12", "available": true, "cut_to": null},
@@ -135,7 +134,7 @@ Implemented on the server; see [API.md](API.md#analysis). The app shows the anal
 
 | Field | Values |
 | --- | --- |
-| `sections[].kind` | `what_happened`, `emotional_movement`, `waking_life_connections`, `themes_and_readings`, `threat_and_response`, `related_dreams`, `reflection_questions` |
+| `sections[].kind` | `dream_replay`, `emotional_undercurrent`, `symbols`, `waking_life` (`analyze-1` outputs carry the earlier seven kinds, shown as "Reflection") |
 | `context[].label` | `DREAM`, `DESC`, `ANALYSIS`, `NOTES`, or `M`/`D` followed by digits (a memory or another dream) |
 | `context[].kind` | `dream`, `memory`, `output`, `notes` |
 | `removed_sources` | Supplied sources deleted since, or excluded now; they have no `context` entry |
@@ -153,6 +152,9 @@ All four routes return the patterns response and accept optional `from_date` and
 | `GET /v1/patterns` | none | Calculated from stored rows |
 | `PUT /v1/patterns/groups/{group_id}/label` | `label` (string or null; null or empty removes the user's label) | No AI call |
 | `POST /v1/patterns/groups/{group_id}/dismiss` | `dream_id`, optional `note` | Repeating it changes only the note; an empty note removes it |
+| `POST /v1/patterns/groups` | `label`, `dream_ids` (two or more) | Makes a pattern by hand; dreams need no tag |
+| `DELETE /v1/patterns/groups/{group_id}` | none | Dismisses the pattern for good; the dreams stay |
+| `POST /v1/patterns/groups/{group_id}/dreams` | `dream_id` | Adds the dream by hand; 409 if it already belongs or is kept out of patterns or AI processing |
 | `POST /v1/patterns/groups/{group_id}/split` | `dream_ids` (non-empty), optional `label`, optional `note` | A repeat answers 409; the app then calls `load()` |
 
 ```json
@@ -187,6 +189,6 @@ Swift types (wiki 4.8.10): `PatternsResponse`, `Period`, `Finding`, `FindingExam
 ## Open questions for the team
 
 - Pattern discovery was designed as a stretch goal (wiki Arc C) and is now Skeletal. The app follows the team's user-test prototype (`DreamLog_User_Test.html`, 21 October 2026): Journal, Pattern, Add dream, Life notes and Settings tabs; the EGMUIUX exhibit (S01–S10) remains the source for what each screen must contain.
-- Summary and tag corrections have no story map card; the app offers them on Dream Detail (15 October 2026). The team may still drop them.
-- EGMUIUX draws Hide Pattern with a Dismissed view and Restore. The backend's dismissal (wiki 4.8.7) removes one dream from a group for good and has no restore, so the app offers "Not part of this pattern" per dream, shows dismissal notes with Remove note, and has no Dismissed view. Its Garden has no one-dream seedlings, because the server returns only groups of two or more dreams.
+- Tag corrections have no story map card; the app offers them on Dream Detail (15 October 2026). Summary corrections were dropped on 6 November 2026.
+- EGMUIUX draws Hide Pattern with a Dismissed view and Restore. The backend's dismissal (wiki 4.8.7) removes one dream from a group for good and has no restore, so the app's Dismiss deletes the whole pattern (`DELETE /v1/patterns/groups/{id}`, 10 November 2026) and the supporting-dreams editor removes single dreams; no notes are asked for or shown, and there is no Dismissed view. Its Garden has no one-dream seedlings, because the server returns only groups of two or more dreams.
 - The automatic resend of queued dreams follows story map card R2 over the wiki's rule that a draft leaves the phone only on the user's tap (4.4.4, rule 2).

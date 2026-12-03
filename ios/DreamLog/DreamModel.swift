@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-@MainActor @Observable
+@Observable
 final class DreamModel {
     var id: String
     var dream: Dream?
@@ -23,10 +23,16 @@ final class DreamModel {
     private func current(_ app: AppModel) -> Bool { epoch == app.journalEpoch && !app.deleting && app.noticeSeen }
     private func persist(_ value: Draft, app: AppModel) async -> Bool {
         guard current(app) else { return false }
-        switch await app.store.saveDraft(value) {
+        switch await writeDraft(value, app: app) {
         case .success: return true
-        case .failure: error = "Could not save this draft on the phone. Unlock the phone and try again."; return false
+        case .failure: return false
         }
+    }
+    private func writeDraft(_ value: Draft, app: AppModel) async -> Result<Void, StoreError> {
+        guard current(app) else { return .failure(.filesFailed) }
+        let result = await app.store.saveDraft(value)
+        if case .failure = result { error = "Could not save this draft on the phone. Unlock the phone and try again." }
+        return result
     }
     func change(_ app: AppModel, edit: (inout Draft) -> Void) {
         guard var value = draft, !isSending, current(app) else { return }
@@ -34,18 +40,20 @@ final class DreamModel {
         value.unsent = true; value.updatedAt = .now
         draft = value
         let previous = writing
+        // Each change cancels the write before it, so keystrokes that arrive while one write runs collapse into the next write.
         writing = Task {
+            previous?.cancel()
             _ = await previous?.value
-            guard self.current(app) else { return .failure(.filesFailed) }
-            let result = await app.store.saveDraft(value)
-            if case .failure = result { self.error = "Could not save this draft on the phone. Unlock the phone and try again." }
-            return result
+            guard !Task.isCancelled, self.current(app), let latest = self.draft else { return .success(()) }
+            return await self.writeDraft(latest, app: app)
         }
     }
-    private func flush() async -> Bool {
-        guard let writing else { return true }
-        if case .success = await writing.value { return true }
-        return false
+    private func flush(_ app: AppModel) async -> Bool {
+        writing?.cancel()
+        _ = await writing?.value
+        writing = nil
+        guard let value = draft else { return true }
+        return await persist(value, app: app)
     }
     func load(_ app: AppModel) async {
         guard !isLoading, app.noticeSeen, !app.deleting, let client = app.client else { return }
@@ -60,9 +68,11 @@ final class DreamModel {
                 change(app) { $0.text = $0.text.isEmpty ? added : $0.text + "\n\n" + added }
             }
         }
-        guard await flush(), current(app) else { return }
+        guard await flush(app), current(app) else { return }
         switch await app.store.draft(id) {
-        case let .success(value): if let value { draft = value; isEditing = value.unsent }
+        // Closing an editor stores the saved dream as a draft with nothing unsent; that copy must not turn an editor opened
+        // with Edit back into reading, so a stored draft can only start editing.
+        case let .success(value): if let value { draft = value; isEditing = isEditing || value.unsent }
         case .failure: error = "Could not read this draft. Unlock the phone and try again."; return
         }
         if draft == nil && newEntry && dream == nil {
@@ -108,6 +118,24 @@ final class DreamModel {
             _ = await persist(kept, app: app)
         }
     }
+    func saveTags(_ app: AppModel, ids: [String]) async -> Bool {
+        guard !isSending, current(app), let client = app.client else { return false }
+        isSending = true
+        defer { isSending = false }
+        let result = await client.saveDreamTags(id, ids: ids)
+        guard current(app) else { return false }
+        switch result {
+        case let .success(value):
+            dream = value
+            if var draft {
+                draft.tagIds = value.customTags?.map(\.id); self.draft = draft
+                guard await persist(draft, app: app) else { return false }
+            }
+            app.refreshes += 1; error = nil
+            return true
+        case let .failure(failure): error = failure.message; return false
+        }
+    }
     func canSave(_ app: AppModel) -> Bool {
         guard let draft else { return false }
         let length = draft.text.unicodeScalars.count
@@ -118,7 +146,7 @@ final class DreamModel {
         guard !isSending, let client = app.client, current(app) else { return }
         isSending = true
         defer { isSending = false }
-        guard await flush() else { return }
+        guard await flush(app) else { return }
         if draft?.unconfirmed == true {
             switch await client.loadDream(id) {
             case let .success(value):
@@ -133,6 +161,14 @@ final class DreamModel {
             }
         }
         guard var sending = draft, !sending.conflict, !missing else { return }
+        // A stored text that differs only by trailing blanks is kept as stored, so the server sees no text change.
+        let text = meaningfulText(sending.text)
+        sending.text = dream.map { meaningfulText($0.text) == text ? $0.text : text } ?? text
+        if let dream, sending.matches(dream) {
+            guard case .success = await app.store.deleteDraft(id) else { error = "Could not remove the local draft."; return }
+            draft = Draft(dream: dream); isEditing = false; error = nil
+            return
+        }
         let length = sending.text.unicodeScalars.count
         guard !sending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (length <= app.limits.maxDreamChars || length <= (dream?.text.unicodeScalars.count ?? 0)),
@@ -173,20 +209,20 @@ final class DreamModel {
         await save(app)
     }
     func discardChanges(_ app: AppModel) async {
-        guard await flush(), current(app), let dream else { return }
+        guard await flush(app), current(app), let dream else { return }
         if case .success = await app.store.deleteDraft(id) {
             draft = Draft(dream: dream); isEditing = false; error = nil; conflictReloaded = false
         } else { error = "Could not discard the local changes. Try again." }
     }
     func revert(_ app: AppModel) async {
-        guard !isSending, await flush(), current(app) else { return }
+        guard !isSending, await flush(app), current(app) else { return }
         guard draft?.unconfirmed != true else { error = "Check the stored entry before reverting an unconfirmed save."; await load(app); return }
         if dream != nil { await discardChanges(app); return }
         guard case .success = await app.store.deleteDraft(id) else { error = "Could not revert the local draft."; return }
         draft = Draft(dreamId: id, dreamDate: journalDate()); error = nil
     }
     func saveAsNew(_ app: AppModel) async {
-        guard await flush(), var kept = draft, current(app) else { return }
+        guard await flush(app), var kept = draft, current(app) else { return }
         let oldID = id
         kept.dreamId = newID(); kept.baseRevision = 0; kept.source = .text
         kept.conflict = false; kept.unconfirmed = false; kept.sentText = nil
@@ -199,7 +235,7 @@ final class DreamModel {
         guard !isSending, current(app), let client = app.client else { return }
         isSending = true
         defer { isSending = false }
-        guard await flush() else { return }
+        guard await flush(app) else { return }
         let localOnly = dream == nil && draft?.baseRevision == 0 && draft?.unconfirmed == false
         if !localOnly {
             let result = await client.deleteDream(id)
@@ -246,7 +282,7 @@ final class DreamModel {
         }
     }
     @discardableResult func close(_ app: AppModel) async -> Bool {
-        guard !deleted, !isSending, await flush(), current(app), let draft else { return deleted }
+        guard !deleted, !isSending, await flush(app), current(app), let draft else { return deleted }
         if draft.baseRevision == 0 && !draft.unconfirmed && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if case .success = await app.store.deleteDraft(id) { return true }
             error = "Could not remove the empty draft."; return false

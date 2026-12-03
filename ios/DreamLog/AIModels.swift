@@ -1,19 +1,14 @@
 import Foundation
 
 nonisolated enum SectionKind: String, Codable, Sendable {
-    case whatHappened = "what_happened", emotionalMovement = "emotional_movement", wakingLifeConnections = "waking_life_connections"
-    case themesAndReadings = "themes_and_readings", threatAndResponse = "threat_and_response", relatedDreams = "related_dreams"
-    case reflectionQuestions = "reflection_questions", unknown
+    case dreamReplay = "dream_replay", emotionalUndercurrent = "emotional_undercurrent", symbols, wakingLife = "waking_life", unknown
     init(from decoder: any Decoder) throws { self = SectionKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
     var heading: String {
         switch self {
-        case .whatHappened: "What happened"
-        case .emotionalMovement: "How the feelings moved"
-        case .wakingLifeConnections: "Possible links to waking life"
-        case .themesAndReadings: "Possible meanings"
-        case .threatAndResponse: "Threat and response"
-        case .relatedDreams: "Related dreams"
-        case .reflectionQuestions: "Questions to reflect on"
+        case .dreamReplay: "Dream Replay"
+        case .emotionalUndercurrent: "Emotional Undercurrent"
+        case .symbols: "Symbols"
+        case .wakingLife: "Waking Life"
         case .unknown: "Reflection"
         }
     }
@@ -34,6 +29,8 @@ nonisolated struct ContextEntry: Codable, Sendable, Identifiable {
     var sourceDate: String?
     var available: Bool
     var cutTo: Int?
+    var title: String?
+    var choice: String?
     var id: String { label }
     // Labels are never shown to the user (wiki 4.6.7, analysis logic 4).
     var name: String {
@@ -43,7 +40,8 @@ nonisolated struct ContextEntry: Codable, Sendable, Identifiable {
         case (.dream, _): "Dream\(date)"
         case (.output, "ANALYSIS"): "This dream's analysis"
         case (.output, _): "This dream's summary and tags"
-        case (.memory, _): "Life note\(date)"
+        // A note is named by its title so untitled and undated notes are the only ones left as "Life note" (Re-Design list, 6 November 2026).
+        case (.memory, _): "\(title ?? "Life note")\(date)"
         case (.notes, _): "Your correction notes"
         case (.unknown, _): "Source"
         }
@@ -57,6 +55,7 @@ nonisolated struct Analysis: Codable, Sendable {
     var sections: [AnalysisSection]
     var withheld: Int
     var context: [ContextEntry]
+    var pendingNotes: [PendingNote]?
     var removedSources: Int
     var dreamDate: String
     var mood: Mood?
@@ -69,6 +68,15 @@ nonisolated struct Analysis: Codable, Sendable {
     func sources(of section: AnalysisSection) -> [String] {
         section.citations.map { label in context.first { $0.label == label }?.name ?? "A source that has since changed" }
     }
+}
+
+// A note the user added that joins the analysis on the next Update Analysis (Re-Design list, 6 November 2026).
+nonisolated struct PendingNote: Codable, Sendable, Identifiable {
+    var sourceId: String
+    var title: String?
+    var sourceDate: String?
+    var id: String { sourceId }
+    var name: String { (title ?? "Life note") + (sourceDate.map { " · \(displayDate($0))" } ?? "") }
 }
 
 nonisolated struct AnalysisResponse: Decodable { var analysis: Analysis?; var task: TaskInfo? }
@@ -138,8 +146,9 @@ nonisolated struct PatternsResponse: Codable, Sendable {
 
 // An empty label removes the user's own name and shows the generated one again.
 nonisolated struct PatternLabel: Encodable { var label: String }
-nonisolated struct PatternDismissal: Encodable { var dreamId: String; var note: String }
-nonisolated struct PatternSplit: Encodable { var dreamIds: [String]; var label: String?; var note: String }
+nonisolated struct PatternDream: Encodable { var dreamId: String }
+nonisolated struct PatternCreation: Encodable { var label: String; var dreamIds: [String] }
+nonisolated struct PatternSplit: Encodable { var dreamIds: [String]; var label: String? }
 
 // The daily limits reset at 00:00 UTC; the app names that moment in the phone's time (wiki 4.4.6).
 func limitReset(_ now: Date = .now) -> String {

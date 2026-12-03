@@ -49,7 +49,7 @@ extension FoundationTests {
           "tasks": [{"id": "t1", "type": "organize", "status": "failed", "error_code": "cap_reached", "dream_id": "9f1e", "subject_id": null, "source_revision": 2, "updated_at": 1760371200000},
                     {"id": "t2", "type": "index_dream", "status": "waiting", "error_code": null, "dream_id": "9f1e", "subject_id": null, "source_revision": 2, "updated_at": 1760371200000},
                     {"id": "t3", "type": "future_kind", "status": "paused", "error_code": null, "dream_id": "9f1e", "subject_id": null, "source_revision": 2, "updated_at": 1760371200000}],
-          "organization": {"status": "current", "dream_revision": 2, "summary": "A walk by a lake.", "summary_corrected": false,
+          "organization": {"status": "current", "dream_revision": 2, "summary": "A walk by a lake.",
             "tags": [{"category": "place", "text": "blue lake", "original_text": "lake", "excerpt": "by the lake", "feeling": null, "corrected": true, "removed": false},
                      {"category": "emotion", "text": "calm", "original_text": "calm", "excerpt": "calm", "feeling": "inferred", "corrected": false, "removed": true}],
             "created_at": 1760371200000},
@@ -63,20 +63,21 @@ extension FoundationTests {
 
         let analysis = Data("""
         {"analysis": {"id": "c2d4", "status": "outdated", "dream_revision": 2,
-          "sections": [{"kind": "waking_life_connections", "text": "The deadline [M1] may echo the rush.", "citations": ["DREAM", "M1"]},
+          "sections": [{"kind": "waking_life", "text": "The deadline [M1] mirrors the rush.", "citations": ["DREAM", "M1"]},
                        {"kind": "new_kind", "text": "Something else.", "citations": ["D9"]}],
           "withheld": 1,
           "context": [{"label": "DREAM", "kind": "dream", "source_id": "9f1e", "source_revision": 2, "source_date": "2026-10-15", "available": true, "cut_to": null},
                       {"label": "DESC", "kind": "output", "source_id": "o1", "source_revision": 1, "source_date": null, "available": false, "cut_to": null},
-                      {"label": "M1", "kind": "memory", "source_id": "77aa", "source_revision": 1, "source_date": "2026-10-13", "available": true, "cut_to": 200}],
-          "removed_sources": 1, "dream_date": "2026-10-15", "mood": null, "model": "test-model", "instruction_version": "analyze-1", "created_at": 1760371200000},
+                      {"label": "M1", "kind": "memory", "source_id": "77aa", "source_revision": 1, "source_date": "2026-10-13", "available": true, "cut_to": 200, "title": "Exam week"}],
+          "removed_sources": 1, "dream_date": "2026-10-15", "mood": null, "model": "test-model", "instruction_version": "analyze-2", "created_at": 1760371200000},
          "task": null}
         """.utf8)
         let read = try serverDecoder().decode(AnalysisResponse.self, from: analysis)
         let result = try #require(read.analysis)
-        let note = "Life note · \(displayDate("2026-10-13"))"
+        let note = "Exam week · \(displayDate("2026-10-13"))"
         #expect(result.context.map(\.name) == ["This dream", "This dream's summary and tags", note])
-        #expect(result.text(of: result.sections[0]) == "The deadline \(note) may echo the rush.")
+        #expect(result.sections[0].kind == .wakingLife && result.sections[0].kind.heading == "Waking Life")
+        #expect(result.text(of: result.sections[0]) == "The deadline \(note) mirrors the rush.")
         #expect(result.sources(of: result.sections[0]) == ["This dream", note])
         #expect(result.sections[1].kind == .unknown && result.sources(of: result.sections[1]) == ["A source that has since changed"])
 
@@ -105,18 +106,19 @@ extension FoundationTests {
         enqueue([(500, failure), (500, failure)])
         let journal = JournalModel()
         await journal.load(app)
-        #expect(BackendProtocol.state.withLock { $0.requests.map(\.httpMethod) } == ["PUT", "GET"])
+        #expect(BackendProtocol.state.withLock { $0.requests.map(\.httpMethod) } == ["GET", "PUT"])
         #expect(journal.rows.count == 2 && journal.rows.allSatisfy { $0.status == .unsentDraft })
 
         BackendProtocol.state.withLock { $0.requests = [] }
         let items = [first, second].map { "{\"id\":\"\($0.dreamId)\",\"dream_date\":\"\($0.dreamDate)\",\"title\":null,\"mood\":null,\"revision\":1,\"audio_status\":\"none\",\"preview\":\"\($0.text)\",\"summary\":null,\"status\":\"processing\",\"favorite_visual_id\":null,\"updated_at\":1}" }
-        enqueue([(404, Data("{\"error\":\"not_found\",\"message\":\"Not found\"}".utf8)), (201, try dreamResponse(journalDream(id: first.dreamId, text: first.text))),
+        enqueue([(200, Data("{\"items\":[],\"has_more\":false}".utf8)), (404, Data("{\"error\":\"not_found\",\"message\":\"Not found\"}".utf8)),
+                 (201, try dreamResponse(journalDream(id: first.dreamId, text: first.text))),
                  (201, try dreamResponse(journalDream(id: second.dreamId, text: second.text))), (200, Data("{\"items\":[\(items.joined(separator: ","))],\"has_more\":false}".utf8))])
         await journal.load(app)
         let requests = BackendProtocol.state.withLock { $0.requests }
-        // The uncertain first save is read before it is sent again (wiki 4.5.8, "An unconfirmed draft").
-        #expect(requests.map(\.httpMethod) == ["GET", "PUT", "PUT", "GET"])
-        #expect(requests[1].url?.lastPathComponent == first.dreamId && requests[2].url?.lastPathComponent == second.dreamId)
+        // The list is read first. The uncertain first save is then read before it is sent again (wiki 4.5.8, "An unconfirmed draft").
+        #expect(requests.map(\.httpMethod) == ["GET", "GET", "PUT", "PUT", "GET"])
+        #expect(requests[2].url?.lastPathComponent == first.dreamId && requests[3].url?.lastPathComponent == second.dreamId)
         #expect(try await app.store.drafts().get().isEmpty)
         #expect(journal.rows.map(\.status) == [.processing, .processing] && journal.error == nil)
         await closeJournalApp(app)
@@ -158,9 +160,6 @@ extension FoundationTests {
         let correction = try #require(lastRequest())
         #expect(correction.url?.path() == "/v1/dreams/\(id)/corrections")
         #expect((sentBody(correction) as? [String: String]) == ["category": "place", "original_text": "lake", "text": ""])
-        enqueue([(200, try dreamResponse(stored))])
-        await model.correct(app, DreamCorrection(category: "summary", text: "Mine."))
-        #expect((sentBody(try #require(lastRequest())) as? [String: String]) == ["category": "summary", "text": "Mine."])
 
         let failed = TaskInfo(id: newID(), type: .organize, status: .failed, errorCode: "cap_reached", updatedAt: .now)
         model.dream?.tasks = [failed]
@@ -190,11 +189,11 @@ extension FoundationTests {
         let finding = try #require(patterns.response?.findings.first)
         BackendProtocol.state.withLock { $0.requests = [] }
         enqueue([(409, Data("{\"error\":\"invalid_state\",\"message\":\"Already split.\"}".utf8)), (200, patternsJSON)])
-        await patterns.split(app, finding, dreamIds: ["d1"], label: "", note: "")
+        await patterns.split(app, finding, dreamIds: ["d1"], label: "")
         let requests = BackendProtocol.state.withLock { $0.requests }
         #expect(requests.map(\.httpMethod) == ["POST", "GET"])
         let split = try #require(sentBody(requests[0]))
-        #expect(split["dream_ids"] as? [String] == ["d1"] && split["note"] as? String == "" && split["label"] == nil)
+        #expect(split["dream_ids"] as? [String] == ["d1"] && split["note"] == nil && split["label"] == nil)
         #expect(patterns.error == "Already split." && patterns.response != nil)
 
         enqueue([(200, patternsJSON)])

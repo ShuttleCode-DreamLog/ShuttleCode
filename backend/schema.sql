@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS dreams (
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1),
     dream_date TEXT NOT NULL,
     title TEXT,
+    title_generated INTEGER NOT NULL DEFAULT 0 CHECK(title_generated IN (0,1)),
     mood TEXT CHECK(mood IN ('calm','happy','excited','confused','sad','anxious','afraid','angry')),
     source TEXT NOT NULL CHECK(source IN ('text','voice')),
     audio_status TEXT NOT NULL DEFAULT 'none' CHECK(audio_status IN ('none','expected','uploaded','transcribed','discarded')),
@@ -40,7 +41,7 @@ CREATE TABLE IF NOT EXISTS dreams (
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    type TEXT NOT NULL CHECK(type IN ('transcribe','organize','analyze','index_dream','match_patterns','refresh_findings','generate_image','generate_video')),
+    type TEXT NOT NULL CHECK(type IN ('transcribe','organize','analyze','index_dream','match_patterns','refresh_findings','generate_image','generate_video','title_note')),
     request_key TEXT NOT NULL UNIQUE,
     dream_id TEXT REFERENCES dreams(id) ON DELETE CASCADE,
     subject_id TEXT,
@@ -138,7 +139,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at INTEGER NOT NULL
 );
 
--- Version 7: life notes the user attached to a dream's discussion; each turn sends them as memory sources.
+-- Version 11: life notes the user attached to a dream's discussion; each turn sends them as memory sources.
 CREATE TABLE IF NOT EXISTS conversation_memories (
     dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
     memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
@@ -163,6 +164,7 @@ CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title TEXT,
+    title_generated INTEGER NOT NULL DEFAULT 0 CHECK(title_generated IN (0,1)),
     text TEXT NOT NULL,
     recorded_at INTEGER NOT NULL,
     event_date TEXT,
@@ -209,6 +211,25 @@ CREATE TABLE IF NOT EXISTS dream_vectors (
     updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS memory_vectors (
+    memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    memory_revision INTEGER NOT NULL,
+    embedding BLOB NOT NULL,
+    model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS analysis_note_choices (
+    dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
+    memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    choice TEXT NOT NULL CHECK (choice IN ('added','removed')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (dream_id, memory_id)
+);
+
 CREATE TABLE IF NOT EXISTS occurrences (
     tag_id TEXT PRIMARY KEY REFERENCES tags(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -252,6 +273,15 @@ CREATE TABLE IF NOT EXISTS pattern_corrections (
     dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('dismissed','split')),
     note TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(group_id,dream_id)
+);
+
+-- Dreams the user put into a pattern by hand; they need no tag (schema version 9).
+CREATE TABLE IF NOT EXISTS pattern_dreams (
+    group_id TEXT NOT NULL REFERENCES pattern_groups(id) ON DELETE CASCADE,
+    dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at INTEGER NOT NULL,
     PRIMARY KEY(group_id,dream_id)
@@ -317,8 +347,13 @@ CREATE INDEX IF NOT EXISTS pattern_memberships_index_23 ON pattern_memberships(g
 CREATE INDEX IF NOT EXISTS pattern_memberships_index_24 ON pattern_memberships(dream_id);
 
 CREATE INDEX IF NOT EXISTS pattern_separations_index_25 ON pattern_separations(other_dream_id);
+CREATE INDEX IF NOT EXISTS pattern_dreams_index_26 ON pattern_dreams(dream_id);
 
 CREATE INDEX IF NOT EXISTS dream_vectors_index_26 ON dream_vectors(user_id);
+
+CREATE INDEX IF NOT EXISTS memory_vectors_index_27 ON memory_vectors(user_id);
+
+CREATE INDEX IF NOT EXISTS analysis_note_choices_index_28 ON analysis_note_choices(memory_id);
 
 DROP VIEW IF EXISTS effective_tags;
 CREATE VIEW effective_tags AS
@@ -336,3 +371,35 @@ FROM occurrences oc JOIN effective_tags t ON t.tag_id=oc.tag_id
 JOIN outputs o ON o.id=t.output_id
 JOIN dreams d ON d.id=oc.dream_id
 WHERE t.output_status='current' AND d.allow_patterns=1 AND d.allow_analysis=1;
+
+CREATE TABLE IF NOT EXISTS user_tags (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    label_key TEXT NOT NULL,
+    color TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(user_id,label_key)
+);
+CREATE TABLE IF NOT EXISTS dream_user_tags (
+    dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
+    tag_id TEXT NOT NULL REFERENCES user_tags(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY(dream_id,tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS imported_tag_links (
+    source_id TEXT PRIMARY KEY REFERENCES tags(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tag_id TEXT REFERENCES user_tags(id) ON DELETE SET NULL,
+    source_text TEXT NOT NULL,
+    selected INTEGER NOT NULL DEFAULT 1 CHECK(selected IN (0,1))
+);
+DROP VIEW IF EXISTS visible_user_tags;
+CREATE VIEW visible_user_tags AS
+SELECT d.dream_id,d.user_id,d.tag_id,'custom' AS category,t.created_at AS position
+FROM dream_user_tags d JOIN user_tags t ON t.id=d.tag_id
+UNION ALL
+SELECT e.dream_id,e.user_id,l.tag_id,e.category,e.position
+FROM imported_tag_links l JOIN effective_tags e ON e.tag_id=l.source_id
+WHERE l.tag_id IS NOT NULL AND l.selected=1 AND e.output_status='current';

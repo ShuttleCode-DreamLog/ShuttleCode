@@ -28,9 +28,11 @@ nonisolated struct Memory: Codable, Identifiable {
     var revision: Int
     var updatedAt: Date
     var photos: [NotePhoto] = []
+    // The server is still writing the title of a note left untitled; an older server does not send it.
+    var titlePending: Bool?
 }
 
-nonisolated struct MemoryPage: Decodable { var items: [Memory]; var hasMore: Bool }
+nonisolated struct MemoryPage: Decodable { var items: [Memory]; var hasMore: Bool; var ranked: Bool? }
 nonisolated struct MemoryResponse: Decodable { var memory: Memory }
 nonisolated struct MemorySave: Encodable {
     var baseRevision: Int = 0
@@ -58,30 +60,32 @@ nonisolated struct MemorySave: Encodable {
     }
 }
 
-@MainActor @Observable
+@Observable
 final class NotesModel {
     var items: [Memory] = []
     var hasMore = false
     var isLoading = false
     var error: String?
+    var query = ""
+    var ranked = false
     func load(_ app: AppModel, more: Bool = false) async {
         guard app.noticeSeen, !app.deleting, !isLoading, let client = app.client else { return }
         isLoading = true
         defer { isLoading = false }
         let epoch = app.journalEpoch
-        let result = await client.loadMemories(offset: more ? items.count : 0)
+        let result = await client.loadMemories(offset: more ? items.count : 0, query: query)
         guard epoch == app.journalEpoch, !app.deleting else { return }
         switch result {
         case let .success(page):
             let ids = Set(items.map(\.id))
             items = more ? items + page.items.filter { !ids.contains($0.id) } : page.items
-            hasMore = page.hasMore; error = nil
+            hasMore = page.hasMore; ranked = page.ranked ?? false; error = nil
         case let .failure(failure): error = failure.message
         }
     }
 }
 
-@MainActor @Observable
+@Observable
 final class NoteEditorModel {
     var id: String
     var stored: Memory?
@@ -100,11 +104,16 @@ final class NoteEditorModel {
     var isAddingPhotos = false
     // `text` starts a new note from a message the user wrote in a discussion (Remember in profile, wiki 4.6.6, rule 2).
     init(id: String, newEntry: Bool = false, text: String = "") { self.id = id; self.newEntry = newEntry; isEditing = newEntry; value.text = text }
+    // Edit on a note's page opens this editor on the note as shown, with the photos already read. The journal epoch is the page's,
+    // so an editor left open across whole-journal deletion is still rejected.
+    init(editing memory: Memory, photos: [String: Data], epoch: Int) {
+        id = memory.id; newEntry = false; isEditing = true; stored = memory; value = MemorySave(memory); photoContent = photos; self.epoch = epoch
+    }
     private func current(_ app: AppModel) -> Bool { epoch == app.journalEpoch && app.noticeSeen && !app.deleting }
     var hasChanges: Bool {
         if !pendingPhotos.isEmpty { return true }
-        guard let stored else { return !value.text.isEmpty || !value.title.isEmpty }
-        return value.text != stored.text || value.title != (stored.title ?? "") || value.eventDate != stored.eventDate || value.eventPrecision != stored.eventPrecision || value.isOngoing != stored.isOngoing || value.allowAnalysis != stored.allowAnalysis
+        guard let stored else { return !meaningfulText(value.text).isEmpty || !value.title.isEmpty }
+        return meaningfulText(value.text) != meaningfulText(stored.text) || value.title != (stored.title ?? "") || value.eventDate != stored.eventDate || value.eventPrecision != stored.eventPrecision || value.isOngoing != stored.isOngoing || value.allowAnalysis != stored.allowAnalysis
     }
     func canSave(_ app: AppModel) -> Bool {
         let content = !value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingPhotos.isEmpty || !(stored?.photos.isEmpty ?? true)
@@ -123,7 +132,8 @@ final class NoteEditorModel {
         case let .success(memory):
             stored = memory; missing = false; error = nil
             if !isEditing { value = MemorySave(memory) }
-            for photo in memory.photos {
+            // A photo never changes under its ID, so reading again while the title is on its way fetches only new ones.
+            for photo in memory.photos where photoContent[photo.id] == nil {
                 let result = await client.loadNotePhoto(id, photoID: photo.id)
                 guard current(app) else { return }
                 switch result {
@@ -144,6 +154,10 @@ final class NoteEditorModel {
         // A new note can be submitted before its view's initial load task runs.
         if epoch == nil && newEntry { epoch = app.journalEpoch }
         guard current(app) else { error = "This editor belongs to a previous journal. Reopen Notes and try again."; return false }
+        // A stored text that differs only by trailing blanks is kept as stored, and a note with nothing else changed is not sent.
+        let text = meaningfulText(value.text)
+        value.text = stored.map { meaningfulText($0.text) == text ? $0.text : text } ?? text
+        if stored != nil && !hasChanges { isEditing = false; error = nil; return true }
         guard canSave(app) else { error = "Add text or a photo within the character limit, and resolve any conflict before saving."; return false }
         isSending = true
         error = nil

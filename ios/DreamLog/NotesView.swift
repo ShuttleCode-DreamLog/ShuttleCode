@@ -7,21 +7,25 @@ struct NotesView: View {
     @Environment(AppModel.self) private var app
     @State private var model = NotesModel()
     @State private var path: [String] = []
-    @State private var creating: EntryRoute?
+    @State private var query = ""
     var body: some View {
+        @Bindable var app = app
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 13) {
+                    // The search box, count line and empty card follow the Journal page's so both lists search alike.
                     Eyebrow("Your waking world")
                     PageHeading("Small moments matter.")
+                    TextField("Search notes…", text: $query).field().submitLabel(.search).onSubmit(search).accessibilityIdentifier("noteSearch")
                     if let error = model.error { ErrorCard(error) { Task { await model.load(app) } } }
-                    if model.items.isEmpty && !model.isLoading { EmptyCard("No notes yet") }
+                    Hint(countLine)
+                    if model.items.isEmpty && !model.isLoading { EmptyCard(model.query.isEmpty ? "No notes yet" : "No recorded note matches") }
                     ForEach(model.items) { note in NavigationLink(value: note.id) { NoteCard(note: note) }.buttonStyle(.plain) }
                     if model.hasMore {
                         Button("Load more") { Task { await model.load(app, more: true) } }.buttonStyle(.secondary).disabled(model.isLoading)
                     }
                     if model.isLoading { ProgressView().frame(maxWidth: .infinity) }
-                    Button("Add note") { creating = EntryRoute(id: newID()) }.buttonStyle(.primaryWide).accessibilityIdentifier("addNote")
+                    Button("Add note") { app.newNote = EntryRoute(id: newID()) }.buttonStyle(.primaryWide).accessibilityIdentifier("addNote")
                     HistoryToggle().font(.callout).switchRow()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -30,14 +34,69 @@ struct NotesView: View {
             .dreamPage()
             .page(Header("Life notes") { HomeButton() })
             .navigationDestination(for: String.self) { NoteEditorView(id: $0) }
-            .sheet(item: $creating, onDismiss: { Task { await model.load(app) } }) { entry in
-                NavigationStack { NoteEditorView(id: entry.id, newEntry: true) }
-            }
             .task { await model.load(app) }
+            // A note left untitled shows the title the server writes by itself, as Journal cards do (wiki 4.4.6, rule 3).
+            .readsAgain(while: awaitingTitles, client: app.client) { await model.load(app) }
             .reloadable { await model.load(app) }
             .onChange(of: path) { _, value in if value.isEmpty { Task { await model.load(app) } } }
             .onChange(of: app.refreshes) { Task { await model.load(app) } }
+            .onChange(of: query) { _, value in
+                if value.isEmpty && !model.query.isEmpty { model.query = ""; Task { await model.load(app) } }
+            }
         }
+        // On the stack, not its root page, so the bar's + also works while a note is open.
+        .sheet(item: $app.newNote, onDismiss: { Task { await model.load(app) } }) { entry in
+            NavigationStack { NoteEditorView(id: entry.id, newEntry: true) }
+        }
+    }
+    private func search() {
+        guard !model.isLoading else { return }
+        model.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { await model.load(app) }
+    }
+    private var awaitingTitles: Bool { path.isEmpty && app.newNote == nil && model.items.contains { $0.titlePending == true } }
+    private var countLine: String {
+        let count = model.items.count
+        let entries = "\(count)\(model.hasMore ? "+" : "") \(count == 1 ? "note" : "notes")"
+        return (model.query.isEmpty ? "All notes" : "Notes matching “\(model.query)”") + " · \(entries)" + (model.ranked ? " · by similarity" : "")
+    }
+}
+
+// Picks a note to add to a dream's analysis; notes already listed and notes kept out of AI processing are left out (Re-Design list, 6 November 2026).
+struct NotePickerView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let excluded: Set<String>
+    let pick: (String) -> Void
+    @State private var model = NotesModel()
+    @State private var query = ""
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 13) {
+                TextField("Search notes…", text: $query).field().submitLabel(.search).onSubmit(search).accessibilityIdentifier("pickerSearch")
+                if let error = model.error { ErrorCard(error) { Task { await model.load(app) } } }
+                let notes = model.items.filter { $0.allowAnalysis && !excluded.contains($0.id) }
+                if notes.isEmpty && !model.isLoading { EmptyCard(model.query.isEmpty ? "No other notes to add" : "No recorded note matches") }
+                ForEach(notes) { note in Button { pick(note.id); dismiss() } label: { NoteCard(note: note) }.buttonStyle(.plain) }
+                if model.hasMore {
+                    Button("Load more") { Task { await model.load(app, more: true) } }.buttonStyle(.secondary).disabled(model.isLoading)
+                }
+                if model.isLoading { ProgressView().frame(maxWidth: .infinity) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+        }
+        .dreamPage()
+        .page(Header("Add life note", leading: { BackButton(label: "Done") { dismiss() } }, trailing: { EmptyView() }), aboveBar: false)
+        .task { await model.load(app) }
+        .onChange(of: query) { _, value in
+            if value.isEmpty && !model.query.isEmpty { model.query = ""; Task { await model.load(app) } }
+        }
+    }
+    private func search() {
+        guard !model.isLoading else { return }
+        model.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task { await model.load(app) }
     }
 }
 
@@ -65,15 +124,23 @@ struct NoteEditorView: View {
     @State private var confirmingDelete = false
     @State private var confirmingClose = false
     @State private var showingSaveError = false
-    @State private var showMore = false
     @FocusState private var writingText: Bool
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var removingPhoto: String?
+    @State private var editing = false
     let newEntry: Bool
+    let presented: Bool
     init(id: String, newEntry: Bool = false, text: String = "") {
         _model = State(initialValue: NoteEditorModel(id: id, newEntry: newEntry, text: text))
-        self.newEntry = newEntry
+        self.newEntry = newEntry; presented = false
     }
+    // `presented` is the editor Edit opens over a note's page, as a dream's Edit does (10 November 2026): it starts editing the
+    // note and closes once it is saved.
+    init(editing memory: Memory, photos: [String: Data], epoch: Int) {
+        _model = State(initialValue: NoteEditorModel(editing: memory, photos: photos, epoch: epoch))
+        newEntry = false; presented = true
+    }
+    private var inSheet: Bool { newEntry || presented }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
@@ -83,10 +150,11 @@ struct NoteEditorView: View {
                 }
                 if model.isEditing { editingBlock } else if let stored = model.stored { readingBlock(stored) }
                 photosBlock
+                aiUseBlock
                 if model.isEditing {
                     HStack(spacing: 10) {
                         Button("Cancel") { cancel() }.buttonStyle(.secondary)
-                        Button("Save note") { Task { await save() } }.buttonStyle(.primary).disabled(!model.canSave(app)).accessibilityIdentifier("saveNote")
+                        Button("Save note") { Task { await save(close: presented) } }.buttonStyle(.primary).disabled(!model.canSave(app)).accessibilityIdentifier("saveNote")
                     }.padding(.top, 8)
                 } else if model.stored != nil {
                     Button("Delete note", role: .destructive) { confirmingDelete = true }.buttonStyle(.quiet).padding(.top, 8)
@@ -96,9 +164,13 @@ struct NoteEditorView: View {
             .padding(24)
         }
         .dreamPage()
-        .page(header, aboveBar: !newEntry)
+        .page(header, aboveBar: !inSheet)
         .disabled(model.isSending)
         .task { await model.load(app) }
+        .sheet(isPresented: $editing, onDismiss: reload) {
+            if let stored = model.stored { NavigationStack { NoteEditorView(editing: stored, photos: model.photoContent, epoch: app.journalEpoch) } }
+        }
+        .readsAgain(while: awaitingTitle, client: app.client) { await model.load(app) }
         .interactiveDismissDisabled(model.hasChanges || model.isSending || model.isAddingPhotos)
         .onChange(of: selectedPhotos) { _, items in
             if !items.isEmpty { Task { await model.addPhotos(items, app: app); selectedPhotos = [] } }
@@ -122,7 +194,7 @@ struct NoteEditorView: View {
     }
     @ViewBuilder private var header: some View {
         let title = model.isEditing ? (newEntry ? "New note" : "Edit note") : (model.stored.map(noteLabel) ?? "Note")
-        if newEntry {
+        if inSheet {
             Header(title, leading: { BackButton(label: "Done") { close() } }, trailing: { EmptyView() })
         } else {
             Header(title, leading: { BackButton() }, trailing: { HomeButton() })
@@ -130,7 +202,7 @@ struct NoteEditorView: View {
     }
     @ViewBuilder private var editingBlock: some View {
         @Bindable var editor = model
-        TextField("Title (optional)", text: $editor.value.title).font(.heading).accessibilityIdentifier("noteTitle")
+        TextField("Title (optional)", text: $editor.value.title).font(.heading).field().accessibilityIdentifier("noteTitle")
         Toggle("Event has a date", isOn: Binding(get: { model.value.eventDate != nil }, set: { enabled in
             model.value.eventDate = enabled ? journalDate() : nil
             model.value.eventPrecision = enabled ? .exact : .unknown
@@ -151,18 +223,15 @@ struct NoteEditorView: View {
             }
             .field()
         Hint("\(model.value.text.unicodeScalars.count) / \(app.limits.maxMemoryChars) characters")
-        DisclosureGroup("More", isExpanded: $showMore) {
-            VStack(alignment: .leading, spacing: 4) {
-                if model.value.eventDate != nil {
-                    Picker("Date precision", selection: $editor.value.eventPrecision) {
-                        Text("Exact").tag(EventPrecision.exact)
-                        Text("Approximate").tag(EventPrecision.approximate)
-                    }.pickerStyle(.segmented).padding(.vertical, 8)
-                }
-                Toggle("Still going on", isOn: $editor.value.isOngoing).switchRow()
-                Toggle("Allow AI use", isOn: $editor.value.allowAnalysis).switchRow()
-            }.padding(.top, 8)
-        }.font(.callout).padding(.top, 8)
+        VStack(alignment: .leading, spacing: 4) {
+            if model.value.eventDate != nil {
+                Picker("Date precision", selection: $editor.value.eventPrecision) {
+                    Text("Exact").tag(EventPrecision.exact)
+                    Text("Approximate").tag(EventPrecision.approximate)
+                }.pickerStyle(.segmented).padding(.vertical, 8)
+            }
+            Toggle("Still going on", isOn: $editor.value.isOngoing).switchRow()
+        }.font(.callout)
         if model.conflict {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Stored note changed").font(.heading)
@@ -181,20 +250,28 @@ struct NoteEditorView: View {
         HStack(alignment: .firstTextBaseline) {
             Hint(stored.eventDate.map(displayDate) ?? stored.recordedAt.formatted(date: .abbreviated, time: .omitted))
             Spacer()
-            Button("Edit") { model.isEditing = true }.buttonStyle(.secondary)
+            // A sheet's own note is edited in place; the page opens the editor over itself.
+            Button("Edit", systemImage: "pencil") { if inSheet { model.isEditing = true } else { editing = true } }.buttonStyle(.secondary)
         }
         Text(stored.text).font(.callout).textSelection(.enabled)
-        DisclosureGroup("More", isExpanded: $showMore) {
-            VStack(alignment: .leading, spacing: 0) {
-                LabeledRow("Recorded") { Text(stored.recordedAt.formatted(date: .abbreviated, time: .shortened)).font(.callout) }
-                if let date = stored.eventDate {
-                    LabeledRow("Event date") { Text(displayDate(date)).font(.callout) }
-                    LabeledRow("Precision") { Text(stored.eventPrecision.rawValue.capitalized).font(.callout) }
-                }
-                LabeledRow("Ongoing") { Text(stored.isOngoing ? "Yes" : "No").font(.callout) }
-                LabeledRow("Allow AI use") { Text(stored.allowAnalysis ? "On" : "Off").font(.callout) }
-            }.padding(.top, 8)
-        }.font(.callout).padding(.top, 8)
+        VStack(alignment: .leading, spacing: 0) {
+            LabeledRow("Recorded") { Text(stored.recordedAt.formatted(date: .abbreviated, time: .shortened)).font(.callout) }
+            if let date = stored.eventDate {
+                LabeledRow("Event date") { Text(displayDate(date)).font(.callout) }
+                LabeledRow("Precision") { Text(stored.eventPrecision.rawValue.capitalized).font(.callout) }
+            }
+            LabeledRow("Ongoing") { Text(stored.isOngoing ? "Yes" : "No").font(.callout) }
+        }.padding(.top, 8)
+    }
+    // AI use is the note page's last section (Re-Design list, AI use), with the controls the More fold had: the switch while editing, its state while reading.
+    @ViewBuilder private var aiUseBlock: some View {
+        @Bindable var editor = model
+        if model.isEditing || model.stored != nil { Heading("AI use") }
+        if model.isEditing {
+            Toggle("Allow AI use", isOn: $editor.value.allowAnalysis).font(.callout).switchRow()
+        } else if let stored = model.stored {
+            LabeledRow("Allow AI use") { Text(stored.allowAnalysis ? "On" : "Off").font(.callout) }
+        }
     }
     @ViewBuilder private var photosBlock: some View {
         let saved = model.stored?.photos ?? []
@@ -220,13 +297,14 @@ struct NoteEditorView: View {
             }
         }
     }
+    private var awaitingTitle: Bool { !model.isEditing && !editing && model.stored?.titlePending == true }
     private func reload() { Task { await model.load(app) } }
     private func close() {
         guard !model.isSending, !model.isAddingPhotos else { return }
         if model.hasChanges { confirmingClose = true } else { dismiss() }
     }
     private func cancel() {
-        if model.stored != nil { model.useStored() } else { close() }
+        if model.stored != nil && !presented { model.useStored() } else { close() }
     }
     private func save(close: Bool = false) async {
         writingText = false

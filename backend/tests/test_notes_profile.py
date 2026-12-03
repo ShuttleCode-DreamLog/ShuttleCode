@@ -3,8 +3,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import msgspec
+import config
 import db
+import memories
+import providers
+import tasks
 from test_foundation import client, credential
+from test_patterns import ai
 
 
 def note(text='Invented life note: preparing for exams.', **fields):
@@ -86,14 +92,28 @@ async def test_new_routes_require_bearer(client):
         assert (await client.request(method,path,json=note())).status_code == 401
 
 
-@pytest.mark.parametrize('version', [1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize('version', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 async def test_additive_upgrade_keeps_existing_records(tmp_path, version):
     path = tmp_path / 'v1.db'
     connection = sqlite3.connect(path)
+    # Before version 10 the tasks table had no title_note type, which only a copy of the table can add.
     schema = Path(db.__file__).with_name('schema.sql').read_text()
-    connection.executescript(schema)
+    connection.executescript(schema.replace(",'title_note')", ")") if version < 10 else schema)
     connection.execute('DROP TABLE conversation_memories')
-    if version <= 5:
+    if version < 10:
+        connection.execute('ALTER TABLE memories DROP COLUMN title_generated')
+    # Version 9 came from two branches: the title owner, and patterns made by hand and dismissed (`dismissed_at` is added
+    # only by the upgrade, so schema.sql lacks it already).
+    if version < 9:
+        connection.execute('ALTER TABLE dreams DROP COLUMN title_generated')
+        connection.execute('DROP TABLE pattern_dreams')
+    if version < 8:
+        connection.execute('DROP VIEW visible_user_tags')
+        connection.execute('DROP TABLE imported_tag_links')
+    if version < 7:
+        connection.execute('DROP TABLE dream_user_tags')
+        connection.execute('DROP TABLE user_tags')
+    if version < 6:
         connection.execute('ALTER TABLE memories DROP COLUMN title')
     if version <= 4:
         connection.execute('DROP TABLE dream_vectors')
@@ -110,19 +130,113 @@ async def test_additive_upgrade_keeps_existing_records(tmp_path, version):
     connection.execute('INSERT INTO users(id,created_at) VALUES(?,?)', (identity,1))
     connection.execute("INSERT INTO dreams(id,user_id,text,dream_date,source,created_at,updated_at) VALUES(?,?,?,'2026-10-08','text',1,1)", (dream_id,identity,'Kept sample'))
     connection.execute("INSERT INTO memories(id,user_id,text,recorded_at,event_precision,updated_at) VALUES(?,?,'Kept note',1,'unknown',1)", (str(uuid4()),identity))
+    connection.execute("INSERT INTO tasks(id,user_id,type,request_key,dream_id,source_revision,run_after,created_at,updated_at) VALUES(?,?,'organize','organize:kept',?,1,1,1,1)", (str(uuid4()),identity,dream_id))
+    # A title equal to the latest generated one is taken as the AI's; a title of the user's own is not.
+    titled = {'AI title': str(uuid4()), 'My title': str(uuid4())}
+    for title, titled_id in titled.items():
+        connection.execute("INSERT INTO dreams(id,user_id,text,title,dream_date,source,created_at,updated_at) VALUES(?,?,'Titled sample',?,'2026-10-08','text',1,1)", (titled_id,identity,title))
+        connection.execute("INSERT INTO outputs(id,user_id,dream_id,type,dream_revision,content,model,instruction_version,created_at) VALUES(?,?,?,'organization',1,?,'m','organize-2',1)", (str(uuid4()),identity,titled_id,'{"summary": "S.", "title": "AI title"}'))
     connection.execute(f'PRAGMA user_version={version}')
     connection.commit()
     connection.close()
     upgraded = await db.open_database(path)
     try:
-        assert (await upgraded.execute_fetchall('PRAGMA user_version'))[0][0] == 7
+        assert (await upgraded.execute_fetchall('PRAGMA user_version'))[0][0] == config.SCHEMA_VERSION
         assert (await upgraded.execute_fetchall('SELECT text FROM dreams WHERE id=?',(dream_id,)))[0][0] == 'Kept sample'
-        assert [tuple(row) for row in await upgraded.execute_fetchall('SELECT title,text FROM memories')] == [(None, 'Kept note')]
+        assert {title: (await upgraded.execute_fetchall('SELECT title_generated FROM dreams WHERE id=?',(titled_id,)))[0][0] for title, titled_id in titled.items()} == {'AI title': int(version < 9), 'My title': 0}
+        assert [tuple(row) for row in await upgraded.execute_fetchall('SELECT title,title_generated,text FROM memories')] == [(None, 0, 'Kept note')]
+        assert [tuple(row) for row in await upgraded.execute_fetchall('SELECT request_key,dream_id FROM tasks')] == [('organize:kept', dream_id)]
+        await upgraded.execute("INSERT INTO tasks(id,user_id,type,request_key,subject_id,source_revision,run_after,created_at,updated_at) VALUES(?,?,'title_note','title_note:new',?,1,1,1,1)", (str(uuid4()),identity,str(uuid4())))
+        assert {row[0] for row in await upgraded.execute_fetchall("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='tasks' AND sql IS NOT NULL")} == {'tasks_index_2', 'tasks_index_3', 'tasks_index_4'}
+        assert not await upgraded.execute_fetchall("SELECT 1 FROM sqlite_master WHERE name='tasks_before_10'")
         assert not await upgraded.execute_fetchall('SELECT * FROM profiles')
         assert not await upgraded.execute_fetchall('SELECT * FROM pattern_groups')
+        assert not await upgraded.execute_fetchall('SELECT * FROM pattern_dreams')
+        assert await upgraded.execute_fetchall("SELECT 1 FROM pragma_table_info('pattern_groups') WHERE name='dismissed_at'")
         assert not await upgraded.execute_fetchall('SELECT * FROM dream_vectors')
         assert not await upgraded.execute_fetchall('SELECT * FROM current_occurrences')
         assert not await upgraded.execute_fetchall('SELECT * FROM conversation_memories')
         assert not await upgraded.execute_fetchall('PRAGMA foreign_key_check')
     finally:
         await upgraded.close()
+
+
+async def test_notes_search_ranks_by_meaning_and_embeds_missing_notes_once(client, ai):
+    headers, ids = credential(), {}
+    for key, title, text in (('lake', 'Weekend', 'Invented: a walk by the lake.'), ('exam', 'Exam week', 'Invented: library until late.'), ('private', None, 'Invented: lake cabin, kept private.')):
+        ids[key] = str(uuid4())
+        await client.put(f'/v1/memories/{ids[key]}', headers=headers, json=note(text, title=title, allow_analysis=key != 'private'))
+    search = lambda query, **fields: client.post('/v1/memories/search', headers=headers, json={'query': query, **fields})
+    found = (await search('lake')).json()
+    # The lake note by meaning first; the private note has no vector and follows because it carries the word; the exam note is too far.
+    assert found['ranked'] and [(item['id'], item['similarity'] is not None) for item in found['items']] == [(ids['lake'], True), (ids['private'], False)]
+    assert ai.embeds[0] == ['lake'] and sorted(ai.embeds[1]) == sorted(['Weekend\nInvented: a walk by the lake.', 'Exam week\nInvented: library until late.'])
+    assert all('private' not in text for texts in ai.embeds for text in texts)
+    await search('exam')
+    assert ai.embeds[2:] == [['exam']]
+    await client.put(f"/v1/memories/{ids['exam']}", headers=headers, json=note('Invented: exam at the lake.', base_revision=1, title='Exam week'))
+    await search('lake')
+    assert ai.embeds[4] == ['Exam week\nInvented: exam at the lake.']
+    assert (await client.post('/v1/memories/search?offset=1&limit=1', headers=headers, json={'query': 'lake'})).json()['has_more']
+    assert ai.embeds[5:] == [['lake']]
+    await client.put(f"/v1/memories/{ids['lake']}", headers=headers, json=note('Invented: a walk by the lake.', base_revision=1, title='Weekend', allow_analysis=False))
+    assert (await db.rwdb.execute_fetchall('SELECT memory_id FROM memory_vectors WHERE memory_id=?', (ids['lake'],))) == []
+    assert (await search('quiet lake', ongoing=True)).json()['items'] == []
+
+
+async def test_notes_search_falls_back_to_literal_title_or_text(client, ai):
+    headers, other = credential(), credential()
+    ai.fail_embed = providers.ProviderError('network', True)
+    for title, text in (('Exam week', 'Invented: library until late.'), (None, 'Invented: 50% sure_of it \\ done.'), ('Trip', 'Invented: train to the coast.')):
+        await client.put(f'/v1/memories/{uuid4()}', headers=headers, json=note(text, title=title))
+    await client.put(f'/v1/memories/{uuid4()}', headers=other, json=note('Invented: exam elsewhere.'))
+    found = lambda query: client.post('/v1/memories/search', headers=headers, json={'query': query})
+    literal = (await found('EXAM')).json()
+    assert not literal['ranked'] and [(item['title'], item['similarity']) for item in literal['items']] == [('Exam week', None)]
+    assert [item['title'] for item in (await found('coast')).json()['items']] == ['Trip']
+    for text in ('%', '_', '\\'):
+        assert len((await found(text)).json()['items']) == 1
+    assert len((await found('   ')).json()['items']) == 3
+    assert (await found('x' * 5000)).status_code == 413
+
+
+async def test_notes_permission_only_save_ignores_stale_revision(client):
+    headers, path = credential(), f'/v1/memories/{uuid4()}'
+    await client.put(path, headers=headers, json=note())
+    await client.put(path, headers=headers, json=note('Invented: edited.', base_revision=1))
+    turned = await client.put(path, headers=headers, json=note('Invented: edited.', base_revision=1, allow_analysis=False))
+    assert turned.status_code == 200 and turned.json()['memory']['revision'] == 2 and not turned.json()['memory']['allow_analysis']
+
+
+async def test_note_title_is_written_from_the_text_until_the_user_types_one(client, monkeypatch):
+    sent = []
+    async def complete_json(instruction, content, schema, name, answer_type, temperature=None):
+        sent.append(content)
+        return msgspec.convert({'title': f'  Generated   {len(sent)} '}, answer_type)
+    monkeypatch.setattr(providers, 'complete_json', complete_json)
+    monkeypatch.setattr(tasks, 'handlers', {'title_note': memories.title_note})
+    headers, path = credential(), f'/v1/memories/{uuid4()}'
+    async def save(**fields):
+        response = await client.put(path, headers=headers, json=note(**fields))
+        ran = await tasks.run_once()
+        return response.json()['memory'], ran, (await client.get(path, headers=headers)).json()['memory']
+    created, ran, read = await save(text='Invented: exam week.')
+    assert created['title'] is None and created['title_pending'] and ran
+    assert (read['title'], read['title_pending'], read['revision']) == ('Generated 1', False, 1) and 'Invented: exam week.' in sent[0]
+    # Another date with the AI's title sent back: no call. A new text with it: a new title.
+    dated = {'event_date': '2026-10-01', 'event_precision': 'exact'}
+    _, ran, read = await save(text='Invented: exam week.', base_revision=1, title='Generated 1', **dated)
+    assert not ran and (read['title'], read['title_pending'], read['revision'], len(sent)) == ('Generated 1', False, 2, 1)
+    _, ran, read = await save(text='Invented: exam results.', base_revision=2, title='Generated 1', **dated)
+    assert ran and read['title'] == 'Generated 2'
+    # A typed title stays through text changes; clearing it asks for a title again.
+    _, ran, read = await save(text='Invented: exam over.', base_revision=3, title='Mine')
+    assert not ran and read['title'] == 'Mine' and not read['title_pending']
+    _, ran, read = await save(text='Invented: exam over.', base_revision=4, title='')
+    assert ran and read['title'] == 'Generated 3' and len(sent) == 3
+    # A title typed while one was on its way wins; a note kept out of AI use is never sent.
+    await client.put(path, headers=headers, json=note('Invented: exam retaken.', base_revision=5, title='Generated 3'))
+    await client.put(path, headers=headers, json=note('Invented: exam retaken.', base_revision=6, title='Typed meanwhile'))
+    assert await tasks.run_once() and (await client.get(path, headers=headers)).json()['memory']['title'] == 'Typed meanwhile' and len(sent) == 3
+    private = (await client.put(f'/v1/memories/{uuid4()}', headers=headers, json=note('Invented: private.', allow_analysis=False))).json()['memory']
+    assert not private['title_pending'] and not await tasks.run_once() and len(sent) == 3
