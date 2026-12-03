@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS messages (
     model TEXT,
     instruction_version TEXT,
     created_at INTEGER NOT NULL,
+    -- Version 12: the life fact the AI wrote from this user message for the Save to Life notes card.
+    fact TEXT,
     CHECK((dream_id IS NOT NULL)+(checkin_id IS NOT NULL)=1)
 );
 

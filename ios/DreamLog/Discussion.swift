@@ -12,6 +12,9 @@ final class DiscussionModel {
     var error: String?
     var isRestarting = false
     var answeredOffers: Set<String> = []
+    // Facts the AI wrote during this visit, and messages whose fact could not be written, which fall back to the message text.
+    var facts: [String: String] = [:]
+    var factFailed: Set<String> = []
     private var epoch: Int?
     private var changes = 0
     private var turn: Task<Void, Never>?
@@ -113,6 +116,16 @@ final class DiscussionModel {
               let messageId = reply.replyTo, !answeredOffers.contains(reply.id) else { return nil }
         return (messageId, offer, reply.id)
     }
+    func writeFact(_ app: AppModel, messageID: String) async {
+        guard facts[messageID] == nil, !factFailed.contains(messageID), let client = app.client else { return }
+        let result = await client.writeFact(dreamId, messageID: messageID)
+        guard current(app) else { return }
+        switch result {
+        case let .success(fact): facts[messageID] = fact
+        // A card that left the screen cancels its request; it asks again when it returns rather than falling back for good.
+        case let .failure(failure): if !Task.isCancelled, failure != .interrupted { factFailed.insert(messageID) }
+        }
+    }
     func answerOffer(_ app: AppModel, replyId: String) {
         app.answerOffer(replyId)
         answeredOffers.insert(replyId)
@@ -212,21 +225,26 @@ struct DiscussionView: View {
         if model.pending == nil, model.streamingText.isEmpty, let offered = model.offer,
            let message = model.conversation?.messages.first(where: { $0.id == offered.messageId && $0.state == .ok }) {
             let toLife = offered.offer == .rememberInProfile
+            // A dream detail keeps the user's words; a life fact is the AI's sentence, or the message itself if it could not be written.
+            let text = toLife ? message.fact ?? model.facts[message.id] ?? (model.factFailed.contains(message.id) ? message.text : nil) : message.text
             VStack(alignment: .leading, spacing: 4) {
                 Eyebrow(toLife ? "A fact from this discussion" : "A detail of this dream")
-                Text(message.text).font(.system(.callout, design: .serif)).padding(.bottom, 6)
-                Button(toLife ? "Save to Life notes" : "Add to dream") { take(message, toDream: !toLife, offered: offered) }.buttonStyle(.secondary).font(.callout)
+                if let text {
+                    Text(text).font(.system(.callout, design: .serif)).padding(.bottom, 6)
+                    Button(toLife ? "Save to Life notes" : "Add to dream") { take(text, toDream: !toLife, offered: offered) }.buttonStyle(.secondary).font(.callout)
+                } else { ProgressView().padding(.vertical, 6) }
             }
             .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.line))
             .padding(.trailing, 25)
             .accessibilityElement(children: .contain)
+            .task(id: message.id) { if toLife, message.fact == nil { await model.writeFact(app, messageID: message.id) } }
         }
     }
-    private func take(_ message: Message, toDream: Bool, offered: (messageId: String, offer: Offer, replyId: String)?) {
+    private func take(_ text: String, toDream: Bool, offered: (messageId: String, offer: Offer, replyId: String)?) {
         if let offered { model.answerOffer(app, replyId: offered.replyId) }
-        handoff = Handoff(text: message.text, toDream: toDream)
+        handoff = Handoff(text: text, toDream: toDream)
     }
 
     @ViewBuilder private var pendingBlock: some View {

@@ -198,6 +198,8 @@ nonisolated struct Message: Codable, Sendable, Identifiable {
     var state: MessageState
     var replyTo: String?
     var offer: Offer?
+    // The life fact the AI wrote from this user message for the Save to Life notes card, once asked for.
+    var fact: String?
     var context: [ContextEntry]
     var createdAt: Date
 }
@@ -230,6 +232,7 @@ nonisolated struct AttachedNote: Codable, Sendable, Identifiable {
 }
 
 nonisolated struct ConversationResponse: Decodable { var conversation: Conversation }
+nonisolated struct FactResponse: Decodable { var fact: String }
 nonisolated struct TurnRequest: Encodable { var messageId: String; var text: String }
 nonisolated struct TurnStart: Decodable { var contextRestarted: Bool }
 nonisolated struct TurnDelta: Decodable { var text: String }

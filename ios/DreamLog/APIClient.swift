@@ -207,6 +207,10 @@ final class APIClient {
         let result: Result<ConversationResponse, APIError> = decode(await response(method: "PUT", path: "v1/dreams/\(dreamID)/conversation/memories/\(memoryID)"))
         return result.map(\.conversation)
     }
+    func writeFact(_ dreamID: String, messageID: String) async -> Result<String, APIError> {
+        let result: Result<FactResponse, APIError> = decode(await response(method: "POST", path: "v1/dreams/\(dreamID)/conversation/messages/\(messageID)/fact"))
+        return result.map(\.fact)
+    }
     func detachNote(_ dreamID: String, memoryID: String) async -> Result<Conversation, APIError> {
         let result: Result<ConversationResponse, APIError> = decode(await response(method: "DELETE", path: "v1/dreams/\(dreamID)/conversation/memories/\(memoryID)"))
         return result.map(\.conversation)

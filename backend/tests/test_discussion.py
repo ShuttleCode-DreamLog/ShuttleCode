@@ -305,3 +305,37 @@ async def test_stream_adapter(endpoint):
             async for _ in providers.stream_text('Instruction.', []):
                 pass
         assert raised.value.category == category
+
+
+async def test_fact_is_written_once_from_the_message_and_allowed_notes(client, chat, clock, monkeypatch):
+    calls = []
+    async def complete_json(instruction, content, schema, name, answer_type, temperature=None):
+        calls.append(content)
+        return answer_type(fact='  I want to keep in touch with  my old friend. ')
+    monkeypatch.setattr(providers, 'complete_json', complete_json)
+    headers, user, dream_id = await journal(client)
+    await note(client, headers, 'Started pottery class on Tuesdays.')
+    await note(client, headers, 'Private diary line.', allow_analysis=False)
+    chat.replies.append('OFFER: remember_in_profile\nThat reunion sounds warm.')
+    _, message_id = await ask(client, headers, dream_id, 'I met my old friend last week.')
+    write = lambda message=message_id, dream=dream_id, as_user=headers: client.post(f'/v1/dreams/{dream}/conversation/messages/{message}/fact', headers=as_user)
+    response = await write()
+    assert response.status_code == 200 and response.json() == {'fact': 'I want to keep in touch with my old friend.'}
+    assert 'I met my old friend last week.' in calls[0] and 'That reunion sounds warm.' in calls[0] and 'pottery' in calls[0] and 'Private diary' not in calls[0]
+    # Kept on the message: a second ask makes no call, and the conversation returns it.
+    assert (await write()).json()['fact'] == 'I want to keep in touch with my old friend.' and len(calls) == 1
+    assert next(m for m in (await conversation(client, headers, dream_id))['messages'] if m['id'] == message_id)['fact'] == 'I want to keep in touch with my old friend.'
+    # Another user's dream or message grants nothing.
+    other = credential()
+    assert (await write(as_user=other)).status_code == 404
+    # A message the reply did not offer as a life note gets no fact; with history off no note is sent.
+    chat.replies.append('OFFER: none\nNoted.')
+    _, plain = await ask(client, headers, dream_id, 'It was cold.')
+    assert (await write(plain)).status_code == 409 and (await write(str(uuid4()))).status_code == 404
+    assert (await client.put('/v1/me', headers=headers, json={'use_history': False})).status_code == 200
+    chat.replies.append('OFFER: remember_in_profile\nA new job is a big change.')
+    _, job = await ask(client, headers, dream_id, 'I started a new job.')
+    assert (await write(job)).status_code == 200 and 'pottery' not in calls[-1]
+    # A restarted discussion offers nothing.
+    await client.post(f'/v1/dreams/{dream_id}/conversation/restart', headers=headers)
+    assert (await write(job)).status_code == 409
