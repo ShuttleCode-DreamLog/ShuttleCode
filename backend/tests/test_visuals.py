@@ -179,6 +179,36 @@ async def test_upgrade_from_10_preserves_dream_and_saved_visual(client, image_pr
     await db.rwdb.execute('PRAGMA user_version=10')
     await db.rwdb.close()
     await db.open_database(tmp_path/'dreamlog.db')
-    assert (await db.rwdb.execute_fetchall('PRAGMA user_version'))[0][0] == 11
+    assert (await db.rwdb.execute_fetchall('PRAGMA user_version'))[0][0] == config.SCHEMA_VERSION
     assert (await client.get(path, headers=headers)).status_code == 200
     assert (await client.get(path+'/visuals', headers=headers)).json()['visuals'][0]['ready']
+    assert await db.rwdb.execute_fetchall("SELECT 1 FROM pragma_table_info('dreams') WHERE name='favorite_visual_id'")
+
+
+async def test_favorite_saved_image_is_journal_thumbnail_without_regenerating(client, image_provider):
+    headers, path = await dream(client)
+    value = body()
+    await client.post(path + '/visuals', headers=headers, json=value)
+    assert await tasks.run_once()
+    before = (await client.get(path, headers=headers)).json()['dream']
+    charged = len(image_provider)
+    chosen = await client.put(path + '/visuals/favorite', headers=headers, json={'visual_id': value['request_id']})
+    assert chosen.status_code == 200
+    stored = chosen.json()['dream']
+    assert stored['favorite_visual_id'] == value['request_id']
+    assert stored['text'] == before['text'] and stored['revision'] == before['revision']
+    assert len(image_provider) == charged
+    item = (await client.get('/v1/dreams', headers=headers)).json()['items'][0]
+    assert item['favorite_visual_id'] == value['request_id']
+    assert item['preview'] == before['text'][:200]
+    assert (await client.get(path + '/visuals', headers=headers)).json()['favorite_visual_id'] == value['request_id']
+    pending = body()
+    await client.post(path + '/visuals', headers=headers, json=pending)
+    assert (await client.put(path + '/visuals/favorite', headers=headers, json={'visual_id': pending['request_id']})).status_code == 404
+    other, _ = await dream(client)
+    assert (await client.put(path + '/visuals/favorite', headers=other, json={'visual_id': value['request_id']})).status_code == 404
+    assert (await client.delete(path + '/visuals/' + value['request_id'], headers=headers)).status_code == 204
+    assert (await client.get(path, headers=headers)).json()['dream']['favorite_visual_id'] is None
+    dream_id = path.rsplit('/', 1)[-1]
+    item = next(row for row in (await client.get('/v1/dreams', headers=headers)).json()['items'] if row['id'] == dream_id)
+    assert item['favorite_visual_id'] is None

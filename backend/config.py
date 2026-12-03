@@ -2,7 +2,7 @@ import os
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 MAX_VISUAL_BYTES = 10000000
 MAX_NOTE_PHOTOS = 5
 MAX_PHOTO_BYTES = 5000000

@@ -44,6 +44,7 @@ nonisolated struct Dream: Codable, Sendable, Identifiable {
     var createdAt: Date
     var updatedAt: Date
     var customTags: [LibraryTag]? = nil
+    var favoriteVisualId: String? = nil
 }
 
 nonisolated enum TaskType: String, Codable, Sendable {
@@ -126,7 +127,7 @@ nonisolated struct JournalItem: Codable, Sendable, Identifiable {
     // Optional until every server has been deployed with it (SkeletalContracts.md, working agreement 3).
     var tags: [ItemTag]?
     var status: ServerStatus
-    var favoriteVisualId: String?
+    var favoriteVisualId: String? = nil
     var updatedAt: Date
 }
 
