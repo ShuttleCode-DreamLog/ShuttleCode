@@ -31,15 +31,15 @@ def value(row):
 
 
 async def import_existing(connection, identity):
-    # Remember each source even after library deletion, so opening the picker never resurrects it.
+    # Link only names already in the library; reading dreams must never create tags.
+    # Remember each source even after library deletion so reload never resurrects it.
     rows = await connection.execute_fetchall("SELECT e.* FROM effective_tags e LEFT JOIN imported_tag_links l ON l.source_id=e.tag_id WHERE e.user_id=? AND e.output_status='current' AND (l.source_id IS NULL OR l.source_text<>e.text) ORDER BY e.position", (identity,))
     for row in rows:
         text, key = label(row['text'])
         existing = await connection.execute_fetchall('SELECT id FROM user_tags WHERE user_id=? AND label_key=?', (identity, key))
-        tag_id = existing[0]['id'] if existing else str(uuid4())
         if not existing:
-            color = COLORS[int(tag_id.replace('-', '')[:8], 16) % len(COLORS)]
-            await connection.execute('INSERT INTO user_tags(id,user_id,text,label_key,color,created_at) VALUES(?,?,?,?,?,?)', (tag_id, identity, text, key, color, config.now()))
+            continue
+        tag_id = existing[0]['id']
         await connection.execute('INSERT INTO imported_tag_links(source_id,user_id,tag_id,source_text) VALUES(?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET tag_id=excluded.tag_id,source_text=excluded.source_text',
                                  (row['tag_id'], identity, tag_id, row['text']))
 

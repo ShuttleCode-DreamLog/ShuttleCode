@@ -706,6 +706,9 @@ async def test_embed_adapter_request_scaling_and_errors(endpoint, monkeypatch, c
 
 async def test_search_narrows_by_every_tag_then_ranks_by_meaning(client, clock, ai):
     headers, user = person()
+    from test_tag_library import tag
+    for name in ['lake', 'calm', 'train']:
+        await tag(client, headers, name)
     lake = await journal(client, headers, 'A quiet lake at dawn.')
     train = await journal(client, headers, 'A train through the station.')
     spoken = await journal(client, headers, 'I only said the words quiet lake on a train.', permissions={'patterns': False})

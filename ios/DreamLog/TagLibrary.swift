@@ -123,6 +123,13 @@ private struct TagLibraryOverlay: View {
     @State private var editingTag: LibraryTag?
     @State private var deleting: LibraryTag?
     @State private var name = ""
+    @State private var showingSuggestions = false
+    private let suggestions = ["Family", "Friends", "Home", "School", "Work", "Travel", "Nature", "Water", "Animals", "Flying", "Falling", "Being chased", "Lost", "Joy", "Calm", "Fear"]
+    private var suggestedTags: [String] {
+        suggestions.filter { suggestion in
+            !library.tags.contains { $0.text.caseInsensitiveCompare(suggestion) == .orderedSame }
+        }
+    }
     @ScaledMetric(relativeTo: .body) private var dotSize = 17
     private var validName: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.unicodeScalars.count <= app.limits.maxTagChars
@@ -143,41 +150,65 @@ private struct TagLibraryOverlay: View {
                     }
                 }.fontWeight(.semibold).disabled(!library.loaded).accessibilityIdentifier("tagLibraryDone")
             }
+            Picker("Tag pages", selection: $showingSuggestions) {
+                Text("My tags").tag(false)
+                Text("Suggested tags").tag(true)
+            }.pickerStyle(.segmented).accessibilityIdentifier("tagPages")
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(library.tags) { tag in
-                        HStack(spacing: 12) {
+                if showingSuggestions {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if suggestedTags.isEmpty { Text("All suggested tags are in your library.") }
+                        ForEach(suggestedTags, id: \.self) { suggestion in
                             Button {
-                                if selected.contains(tag.id) { selected.remove(tag.id) }
-                                else if selected.count < 50 { selected.insert(tag.id) }
+                                editingTag = nil; name = suggestion; editingName = true
                             } label: {
-                                HStack(spacing: 14) {
-                                    Circle().fill(tag.tint).frame(width: dotSize, height: dotSize)
-                                    Text(tag.text).font(.body).multilineTextAlignment(.leading)
+                                HStack {
+                                    Text(suggestion)
                                     Spacer()
-                                    if selected.contains(tag.id) { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
-                                }.contentShape(Rectangle()).padding(.vertical, 14)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(tag.text)
-                            .accessibilityAddTraits(selected.contains(tag.id) ? .isSelected : [])
-                            Menu {
-                                Button("Rename", systemImage: "pencil") { editingTag = tag; name = tag.text; editingName = true }
-                                Button("Delete from tag library", systemImage: "trash", role: .destructive) { deleting = tag }
-                            } label: {
-                                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                            }.accessibilityLabel("Manage \(tag.text)")
+                                    Image(systemName: "plus")
+                                }.padding(.vertical, 14).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .disabled(!library.loaded || selected.count >= 50)
+                                .accessibilityIdentifier("suggestedTag_\(suggestion)")
                         }
                     }
-                    Button {
-                        editingTag = nil; name = ""; editingName = true
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "plus").frame(width: dotSize)
-                            Text("Add another tag")
-                        }.padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).disabled(!library.loaded)
-                        .accessibilityIdentifier("addAnotherTag")
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(library.tags) { tag in
+                            HStack(spacing: 12) {
+                                Button {
+                                    if selected.contains(tag.id) { selected.remove(tag.id) }
+                                    else if selected.count < 50 { selected.insert(tag.id) }
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        Circle().fill(tag.tint).frame(width: dotSize, height: dotSize)
+                                        Text(tag.text).font(.body).multilineTextAlignment(.leading)
+                                        Spacer()
+                                        if selected.contains(tag.id) { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
+                                    }.contentShape(Rectangle()).padding(.vertical, 14)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(tag.text)
+                                .accessibilityIdentifier("libraryTag_\(tag.text)")
+                                .accessibilityAddTraits(selected.contains(tag.id) ? .isSelected : [])
+                                Menu {
+                                    Button("Rename", systemImage: "pencil") { editingTag = tag; name = tag.text; editingName = true }
+                                    Button("Delete from tag library", systemImage: "trash", role: .destructive) { deleting = tag }
+                                } label: {
+                                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                                }.accessibilityLabel("Manage \(tag.text)")
+                            }
+                        }
+                        Button {
+                            editingTag = nil; name = ""; editingName = true
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "plus").frame(width: dotSize)
+                                Text("Add another tag")
+                            }.padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(.plain).disabled(!library.loaded)
+                            .accessibilityIdentifier("addAnotherTag")
+                    }
                 }
             }
             .accessibilityIdentifier("tagLibraryList")

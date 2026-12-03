@@ -112,3 +112,14 @@ async def test_existing_dream_tags_share_library_selection_and_do_not_resurrect(
     assert (await client.get('/v1/tag-library', headers=headers)).json()['tags'] == []
     assert all(row['tags'] == [] for row in (await client.get('/v1/dreams', headers=headers)).json()['items'])
     assert (await client.get(f'/v1/dreams/{second}', headers=headers)).json()['dream']['custom_tags'] == []
+
+
+async def test_reading_legacy_ai_tags_never_expands_library(client):
+    from test_analysis import organized
+    headers = credential()
+    dream_id = str(uuid4())
+    await save(client, headers, dream_id)
+    await organized(headers['Authorization'][7:], dream_id, tags=(('place', 'lake', 'lake'),))
+    assert (await client.get(f'/v1/dreams/{dream_id}', headers=headers)).json()['dream']['custom_tags'] == []
+    assert (await client.get('/v1/tag-library', headers=headers)).json()['tags'] == []
+    assert (await client.get('/v1/tags', headers=headers)).json()['tags'] == []

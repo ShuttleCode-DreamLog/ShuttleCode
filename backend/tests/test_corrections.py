@@ -64,6 +64,9 @@ async def test_the_summary_is_only_the_ai_summary(client, clock):
 
 async def test_tag_rename_remove_restore_and_duplicates(client, clock):
     headers, user = person()
+    from test_tag_library import tag
+    for name in ['lake', 'blue lake', 'pond', 'teacher']:
+        await tag(client, headers, name)
     dream_id = await organized_dream(client, headers, user)
     renamed = (await correct(client, headers, dream_id, category='place', original_text='LAKE', text='  Blue   LAKE ')).json()['dream']['organization']['tags']
     assert {(t['text'], t['original_text'], t['corrected'], t['removed']) for t in renamed if t['original_text'] == 'lake'} == {('blue lake', 'lake', True, False)}
