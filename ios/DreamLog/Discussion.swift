@@ -195,8 +195,7 @@ struct DiscussionView: View {
     @ViewBuilder private func row(_ message: Message) -> some View {
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
             ChatBubble(text: message.text, user: message.role == .user).opacity(message.state == .stale ? 0.55 : 1)
-            if message.role == .user { actions(message) }
-            else if !message.context.isEmpty {
+            if message.role != .user, !message.context.isEmpty {
                 DisclosureGroup("Sources") {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(message.context) { entry in Hint(entry.available ? entry.name : "\(entry.name) · changed since") }
@@ -207,15 +206,6 @@ struct DiscussionView: View {
     }
 
     // Both actions on every message the user wrote (wiki 4.6.6, rule 2); the model's offer only points at one of them.
-    @ViewBuilder private func actions(_ message: Message) -> some View {
-        let offered = model.offer.flatMap { $0.messageId == message.id ? $0 : nil }
-        HStack(spacing: 14) {
-            Button("Remember in profile") { take(message, toDream: false, offered: offered) }
-                .buttonStyle(.quiet).fontWeight(offered?.offer == .rememberInProfile ? .semibold : .regular)
-            Button("Add to dream") { take(message, toDream: true, offered: offered) }
-                .buttonStyle(.quiet).fontWeight(offered?.offer == .addToDream ? .semibold : .regular)
-        }.font(.caption)
-    }
     // The prototype's "A fact from this discussion" card under the newest reply; it waits while a turn is under way, and a
     // message no longer sent to the AI is not offered. As in the prototype it has no Not now: the next reply replaces it.
     @ViewBuilder private var offerCard: some View {
