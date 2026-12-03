@@ -116,7 +116,8 @@ struct DreamDetailView: View {
     @State private var showingSources = false
     @State private var pickingNote = false
     @State private var arranging = false
-    @State private var collapsed: Set<String> = []
+    // Only Summary opens with the page (Re-Design list, 3 December 2026); folding is not kept between visits.
+    @State private var collapsed = Set(DreamSection.allCases.filter { $0 != .summary }.map(\.rawValue)).union(["aiUse"])
     @AppStorage(dreamSectionOrderKey) private var sectionOrder = ""
     @State private var confirmingDelete = false
     @State private var confirmingKeepOut = false

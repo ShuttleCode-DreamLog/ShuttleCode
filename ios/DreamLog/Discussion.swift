@@ -152,6 +152,7 @@ struct DiscussionView: View {
                     if model.conversation?.messages.contains(where: { $0.state == .stale }) == true { Hint("Dimmed messages are no longer sent to the AI.") }
                     ChatBubble(text: "What would you like to explore about this dream?", user: false)
                     ForEach(model.conversation?.messages ?? []) { row($0) }
+                    offerCard
                     if let pending = model.pending, model.conversation?.messages.contains(where: { $0.id == pending.messageId }) != true {
                         ChatBubble(text: pending.text, user: true)
                     }
@@ -214,11 +215,23 @@ struct DiscussionView: View {
             Button("Add to dream") { take(message, toDream: true, offered: offered) }
                 .buttonStyle(.quiet).fontWeight(offered?.offer == .addToDream ? .semibold : .regular)
         }.font(.caption)
-        if let offered {
-            HStack(spacing: 10) {
-                Hint(offered.offer == .rememberInProfile ? "This sounds like something from your life. Keep it as a life note?" : "This sounds like a detail of the dream. Add it to the dream?")
-                Button("Not now") { model.answerOffer(app, replyId: offered.replyId) }.buttonStyle(.quiet).font(.caption)
+    }
+    // The prototype's "A fact from this discussion" card under the newest reply; it waits while a turn is under way, and a
+    // message no longer sent to the AI is not offered.
+    @ViewBuilder private var offerCard: some View {
+        if model.pending == nil, model.streamingText.isEmpty, let offered = model.offer,
+           let message = model.conversation?.messages.first(where: { $0.id == offered.messageId && $0.state == .ok }) {
+            let toLife = offered.offer == .rememberInProfile
+            VStack(alignment: .leading, spacing: 10) {
+                Eyebrow(toLife ? "A fact from this discussion" : "A detail of this dream")
+                Text(message.text).font(.callout).lineLimit(6)
+                HStack(spacing: 14) {
+                    Button(toLife ? "Save to Life notes" : "Add to dream") { take(message, toDream: !toLife, offered: offered) }.buttonStyle(.secondary)
+                    Button("Not now") { model.answerOffer(app, replyId: offered.replyId) }.buttonStyle(.quiet)
+                }.font(.callout)
             }
+            .card()
+            .accessibilityElement(children: .contain)
         }
     }
     private func take(_ message: Message, toDream: Bool, offered: (messageId: String, offer: Offer, replyId: String)?) {
