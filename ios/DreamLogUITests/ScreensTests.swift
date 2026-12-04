@@ -30,6 +30,7 @@ final class ScreensTests: XCTestCase {
             for _ in 0..<5 where !(acknowledge.exists && acknowledge.isHittable) { app.swipeUp() }
             acknowledge.tap()
         }
+        app.signUpIfAsked()
         XCTAssertTrue(app.buttons["typeDream"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.activityIndicators.firstMatch.waitForNonExistence(timeout: 15))
         snapshot(app, "S00 Home")

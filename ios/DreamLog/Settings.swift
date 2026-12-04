@@ -22,7 +22,11 @@ struct SettingsView: View {
                     if let error = model.error { ErrorCard(error, retryTitle: "Retry loading settings") { Task { await model.load() } } }
                     DisclosureGroup("Profile", isExpanded: $showProfile) { ProfileSettings().padding(.top, 10) }.font(.callout).switchRow()
                     DisclosureGroup("Privacy", isExpanded: $showPrivacy) { VStack(alignment: .leading, spacing: 13) { PrivacyText() }.padding(.top, 10) }.font(.callout).switchRow()
-                    DeleteJournalButton().padding(.top, 14)
+                    if let email = model.me?.email {
+                        HStack { Text("Account"); Spacer(); Text(email).foregroundStyle(Color.muted) }.font(.callout).switchRow()
+                    }
+                    SignOutButton().padding(.top, 14)
+                    DeleteJournalButton()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(24)
@@ -46,6 +50,19 @@ struct DeleteJournalButton: View {
     }
 }
 
+struct SignOutButton: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirming = false
+    var body: some View {
+        Button("Sign out") { confirming = true }
+            .buttonStyle(.secondary)
+            .disabled(model.isBusy)
+            .confirmationDialog("Sign out of this phone? Your journal stays on the server; dreams not yet sent from this phone are removed.", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await model.signOut() } }
+            }
+    }
+}
+
 struct DeletionView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmingErase = false
@@ -62,7 +79,7 @@ struct DeletionView: View {
         .padding(24)
         .dreamPage()
         .page(Header("Delete journal"), aboveBar: false)
-        .confirmationDialog("This erases everything on this phone. If the server journal still exists, you will no longer be able to open or delete it from this phone. It will be deleted when the course project ends.", isPresented: $confirmingErase, titleVisibility: .visible) {
+        .confirmationDialog("This erases everything on this phone and signs you out. If the server journal still exists, sign in again to open or delete it.", isPresented: $confirmingErase, titleVisibility: .visible) {
             Button("Erase this phone only", role: .destructive) { Task { await model.erasePhone() } }
         }
     }

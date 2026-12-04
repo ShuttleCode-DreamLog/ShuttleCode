@@ -169,9 +169,10 @@ async def me_value(identity):
     if not rows:
         raise RequestError(404, "not_found", "Journal no longer exists.")
     row = rows[0]
+    account = await db.rwdb.execute_fetchall("SELECT email FROM accounts WHERE user_id=?", (identity,))
     day = utc_day()
     usage = {r["kind"]: r["count"] for r in await db.rwdb.execute_fetchall("SELECT kind,count FROM usage WHERE user_id=? AND day=?", (identity, day))}
-    return {"user_id": identity, "timezone": row["timezone"], "reminder_weekday": row["reminder_weekday"], "use_history": bool(row["use_history"]), "limits": config.LIMITS, "usage": [{"kind": kind, "used": usage.get(kind, 0), "cap": cap} for kind, cap in config.CAPS.items()], "checkin_keep_days": config.CHECKIN_KEEP_DAYS}
+    return {"user_id": identity, "email": account[0]["email"] if account else None, "timezone": row["timezone"], "reminder_weekday": row["reminder_weekday"], "use_history": bool(row["use_history"]), "limits": config.LIMITS, "usage": [{"kind": kind, "used": usage.get(kind, 0), "cap": cap} for kind, cap in config.CAPS.items()], "checkin_keep_days": config.CHECKIN_KEEP_DAYS}
 
 
 async def get_me(request):

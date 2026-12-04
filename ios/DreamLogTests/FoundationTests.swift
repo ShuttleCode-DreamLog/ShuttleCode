@@ -194,6 +194,51 @@ struct FoundationTests {
         _ = await model.store.deleteEverything()
     }
 
+    @Test func signUpStoresTheAccountIDAndSignOutLeavesTheServerJournal() async throws {
+        let config = configuration()
+        let namespace = "account-tests-\(newID())"
+        let defaults = try #require(UserDefaults(suiteName: namespace))
+        let identity = Identity(service: namespace)
+        defer { _ = identity.delete(); defaults.removePersistentDomain(forName: namespace) }
+        let model = AppModel(defaults: defaults, identity: identity, folder: URL.temporaryDirectory.appending(path: namespace), configuration: config)
+        await model.start()
+        await model.acknowledgeNotice()
+        #expect(model.noticeSeen && !model.signedIn)
+        #expect(BackendProtocol.state.withLock { $0.requests.isEmpty })
+        let account = newID()
+        enqueue([(201, Data("{\"user_id\":\"\(account)\"}".utf8)), (200, try response(history: true, zone: TimeZone.current.identifier))])
+        await model.signIn(email: "ana@example.com", password: "correct horse", register: true)
+        #expect(model.signedIn && model.me != nil && model.error == nil)
+        #expect(try identity.read().get() == account)
+        let requests = BackendProtocol.state.withLock { $0.requests }
+        #expect(requests.map { "\($0.httpMethod ?? "") \($0.url?.path() ?? "")" } == ["POST /v1/accounts", "GET /v1/me"])
+        #expect(requests[0].value(forHTTPHeaderField: "Authorization") == nil && requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer \(account)")
+        await model.signOut()
+        #expect(model.ready && !model.signedIn && !model.noticeSeen && model.me == nil)
+        #expect(try identity.read().get() == nil)
+        #expect(BackendProtocol.state.withLock { $0.requests.count } == 2)
+        _ = await model.store.deleteEverything()
+    }
+
+    @Test func rejectedSignInStoresNothing() async throws {
+        let config = configuration()
+        let namespace = "account-tests-\(newID())"
+        let defaults = try #require(UserDefaults(suiteName: namespace))
+        let identity = Identity(service: namespace)
+        defer { _ = identity.delete(); defaults.removePersistentDomain(forName: namespace) }
+        let model = AppModel(defaults: defaults, identity: identity, folder: URL.temporaryDirectory.appending(path: namespace), configuration: config)
+        await model.start()
+        await model.signIn(email: "ana@example.com", password: "correct horse", register: false)
+        #expect(BackendProtocol.state.withLock { $0.requests.isEmpty })
+        await model.acknowledgeNotice()
+        enqueue([(401, Data("{\"error\":\"invalid_credentials\",\"message\":\"Email or password is incorrect.\"}".utf8))])
+        await model.signIn(email: "ana@example.com", password: "wrong password", register: false)
+        #expect(!model.signedIn && model.error == "Email or password is incorrect.")
+        #expect(try identity.read().get() == nil)
+        #expect(BackendProtocol.state.withLock { $0.requests.map { $0.url?.path() } } == ["/v1/sessions"])
+        _ = await model.store.deleteEverything()
+    }
+
     @Test func failedDeletionKeepsIdentityAndCanBeCancelled() async throws {
         let config = configuration()
         let namespace = "foundation-tests-\(newID())"

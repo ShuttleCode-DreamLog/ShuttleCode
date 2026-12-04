@@ -42,14 +42,18 @@ final class AppModel {
     var isBusy: Bool { recording || streamInProgress || savingSettings }
     var canCancelDeletion: Bool { !cleanupStarted }
     var settingsAvailable: Bool { me != nil && !loading && !savingSettings && !deleting }
+    var signedIn: Bool { client != nil }
+    var signingIn = false
     // 什么都不写的属性，整个 App 里都能访问。private 只有类的内部能用。private(set) 是外面能读、不能写。赋值操作记为private
     private(set) var client: APIClient? // 43：启动完成前是 nil；外部只能读,要么没有，要么最多一个
     //时机	client 的状态
     //start() 之前	nil
-    //start() 读到 Keychain 身份之后	创建一个
+    //start() 读到 Keychain 身份之后	创建一个（没有身份就保持 nil，显示登录页）
+    //signIn() 注册或登录成功	用服务器返回的账号 ID 创建一个
+    //signOut() 退出登录	设为 nil，然后 start() 回到隐私声明和登录页
     //deleteJournal() 先取消所有请求	设为 nil
     //retryDeletion() 需要向服务器发删除请求时	可能重建一个
-    //erasePhone() 删完手机数据	设为 nil，然后 start() 用新身份再建一个
+    //erasePhone() 删完手机数据	设为 nil，然后 start() 回到隐私声明和登录页
     let store: LocalStore   // 手机数据库
     private let defaults: UserDefaults
     private let identity: Identity
@@ -90,15 +94,10 @@ final class AppModel {
                 return
             }
             if existing == nil {
-                //没有身份（第一次安装，或刚删完）
-                //清空旧的设置和本地数据，新建一个身份
+                //没有身份（第一次安装、退出登录或刚删完）：清空旧的设置和本地数据，确认隐私声明后显示登录页，由 signIn() 存入账号的 ID。
                 clearDefaults()
                 defaults.removeObject(forKey: deletionKey)
                 guard case .success = await store.deleteEverything() else { error = "Could not clear the previous local journal."; return }
-                switch identity.create() {
-                case let .failure(failure): error = "Could not store the journal identity: \(failure)."; return
-                case let .success(value): client = APIClient(baseURL: baseURL, identity: value, configuration: configuration)
-                }
             } //有身份， 直接用 exisisting 创建 client
             else if let existing { client = APIClient(baseURL: baseURL, identity: existing, configuration: configuration) }
         }
@@ -146,6 +145,35 @@ final class AppModel {
         defaults.set(noticeFingerprint, forKey: noticeContentKey)
         refreshNotice()
         await load()
+    }
+    func signIn(email: String, password: String, register: Bool) async {
+        guard ready, noticeSeen, client == nil, !signingIn else { return }
+        signingIn = true
+        defer { signingIn = false }
+        error = nil
+        // A client without an ID carries the one request an account-less phone may send; it is closed once answered.
+        let gate = APIClient(baseURL: baseURL, identity: nil, configuration: configuration)
+        gate.noticeAcknowledged = true
+        let result = await gate.signIn(email, password: password, register: register)
+        await gate.cancelAndWait()
+        switch result {
+        case let .failure(failure): error = failure.message
+        case let .success(id):
+            if case let .failure(failure) = identity.save(id) { error = "Could not store the account on this phone: \(failure)."; return }
+            client = APIClient(baseURL: baseURL, identity: id, configuration: configuration)
+            client?.noticeAcknowledged = noticeSeen
+            await load()
+        }
+    }
+    // Signing out keeps the server journal and removes it from this phone as deletion does, so the next account starts clean.
+    func signOut() async {
+        guard !isBusy, !deleting, let client else { return }
+        ready = false; operation += 1
+        await client.cancelAndWait()
+        self.client = nil
+        if let failure = await eraseLocal() { error = failure; return }
+        me = nil; limits = Limits(); alignmentAttempted = false; error = nil
+        await start()
     }
     func load() async {
         guard ready, noticeSeen, !deleting, !loading, !savingSettings, let client else { return }
@@ -210,14 +238,7 @@ final class AppModel {
         defaults.set(true, forKey: deletionKey)
         if let client { await client.cancelAndWait() }
         client = nil
-        guard case .success = await store.deleteEverything() else { deleteFailed = true; error = "Could not erase the local journal. Try again."; return }
-        let cache = URL.cachesDirectory.appending(path: "DreamLog")
-        let cacheResult = Result { if FileManager.default.fileExists(atPath: cache.path) { try FileManager.default.removeItem(at: cache) } }
-        guard case .success = cacheResult else { deleteFailed = true; error = "Could not erase cached files. Try again."; return }
-        clearDefaults()
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        guard case .success = identity.delete() else { deleteFailed = true; error = "Could not remove the journal identity. Try again."; return }
+        if let failure = await eraseLocal() { deleteFailed = true; error = failure; return }
         defaults.removeObject(forKey: deletionKey)
         me = nil; limits = Limits(); deleting = false; deleteFailed = false; ready = false
         cleanupStarted = false; alignmentAttempted = false; operation += 1; error = nil
@@ -232,6 +253,17 @@ final class AppModel {
     // Offer hints that were taken or dismissed stay hidden, also after a restart; whole-journal deletion clears them (wiki 4.6.7).
     var answeredOffers: Set<String> { Set(defaults.stringArray(forKey: answeredOffersKey) ?? []) }
     func answerOffer(_ replyId: String) { defaults.set(Array(answeredOffers.union([replyId])), forKey: answeredOffersKey) }
+    private func eraseLocal() async -> String? {
+        guard case .success = await store.deleteEverything() else { return "Could not erase the local journal. Try again." }
+        let cache = URL.cachesDirectory.appending(path: "DreamLog")
+        let cacheResult = Result { if FileManager.default.fileExists(atPath: cache.path) { try FileManager.default.removeItem(at: cache) } }
+        guard case .success = cacheResult else { return "Could not erase cached files. Try again." }
+        clearDefaults()
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        guard case .success = identity.delete() else { return "Could not remove the journal identity. Try again." }
+        return nil
+    }
     private func clearDefaults() {
         for key in [noticeKey, noticeContentKey, reminderKey, answeredOffersKey, dreamSectionOrderKey] { defaults.removeObject(forKey: key) }
     }

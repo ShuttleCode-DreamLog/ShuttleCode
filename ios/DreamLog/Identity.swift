@@ -31,6 +31,16 @@ struct Identity {
         }
         return status == errSecSuccess ? .success(identity) : .failure(.keychainFailed(status: status))
     }
+    // An account's ID comes from the server at sign-up or sign-in and replaces whatever ID this phone held.
+    func save(_ identity: String) -> Result<Void, IdentityError> {
+        guard UUID(uuidString: identity)?.uuidString.lowercased() == identity else { return .failure(.invalidIdentity) }
+        if case let .failure(failure) = delete() { return .failure(failure) }
+        var attributes = query
+        attributes[kSecValueData as String] = Data(identity.utf8)
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(attributes as CFDictionary, nil)
+        return status == errSecSuccess ? .success(()) : .failure(.keychainFailed(status: status))
+    }
     func delete() -> Result<Void, IdentityError> {
         let status = SecItemDelete(query as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound ? .success(()) : .failure(.keychainFailed(status: status))

@@ -46,6 +46,7 @@ struct RootView: View {
                 }
                 .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).dreamPage()
             } else if !model.noticeSeen { PrivacyNoticeView() }
+            else if !model.signedIn { SignInView() }
             else {
                 // The prototype's shell: one screen at a time above its own bottom bar; Home shows at launch and after ⌂.
                 // 同样用 Group：无论当前显示 Home 还是某个 tab，都统一加上底部栏（safeAreaInset）和新建梦的 sheet。

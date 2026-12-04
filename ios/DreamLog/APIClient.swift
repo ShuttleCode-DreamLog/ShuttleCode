@@ -12,7 +12,8 @@ private final class SessionDelegate: NSObject, URLSessionDelegate, Sendable {
 final class APIClient {
     let baseURL: URL
     let configuration: URLSessionConfiguration
-    private let identity: String
+    // nil only for signing up or in, the two requests sent before the phone has an account.
+    private let identity: String?
     private let session: URLSession
     private let invalidation: AsyncStream<Void>
     // A streamed reply may take as long as the server's provider call, past the 60-second limit of ordinary requests.
@@ -20,7 +21,7 @@ final class APIClient {
     private let streamingInvalidation: AsyncStream<Void>
     var noticeAcknowledged = false
 
-    init(baseURL: URL, identity: String, configuration: URLSessionConfiguration = .ephemeral) {
+    init(baseURL: URL, identity: String?, configuration: URLSessionConfiguration = .ephemeral) {
         self.baseURL = baseURL
         self.identity = identity
         self.configuration = configuration
@@ -47,7 +48,7 @@ final class APIClient {
         guard baseURL.scheme == "https" else { return .failure(.notSent) }
         var request = URLRequest(url: baseURL.appending(path: path).appending(queryItems: query))
         request.httpMethod = method
-        request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization")
+        if let identity { request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization") }
         if let body { request.httpBody = body; request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         do {
             let (data, response) = try await session.data(for: request)
@@ -78,6 +79,11 @@ final class APIClient {
             decoder.dateDecodingStrategy = .millisecondsSince1970
             return Result { try decoder.decode(Value.self, from: data) }.mapError { _ in .decoding }
         }
+    }
+    func signIn(_ email: String, password: String, register: Bool) async -> Result<String, APIError> {
+        guard let body = try? JSONEncoder().encode(["email": email, "password": password]) else { return .failure(.decoding) }
+        let result: Result<AccountReply, APIError> = decode(await response(method: "POST", path: register ? "v1/accounts" : "v1/sessions", body: body))
+        return result.map(\.userId)
     }
     func loadMe() async -> Result<Me, APIError> { decode(await response(method: "GET")) }
     func saveMe(_ settings: SettingsSave) async -> Result<Me, APIError> {
@@ -213,7 +219,7 @@ final class APIClient {
         let refusal: APIError? = !noticeAcknowledged ? .noticeRequired : baseURL.scheme != "https" ? .notSent : body == nil ? .decoding : nil
         var request = URLRequest(url: baseURL.appending(path: "v1/dreams/\(dreamID)/conversation/messages"))
         request.httpMethod = "POST"
-        request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization")
+        if let identity { request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization") }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         let decoder = JSONDecoder()
@@ -273,7 +279,7 @@ final class APIClient {
     func taskChanges() -> AsyncStream<Void> {
         let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var request = URLRequest(url: baseURL.appending(path: "v1/tasks/changes"))
-        request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization")
+        if let identity { request.setValue("Bearer \(identity)", forHTTPHeaderField: "Authorization") }
         let allowed = noticeAcknowledged && baseURL.scheme == "https"
         let reading = Task { [streaming] in
             defer { continuation.finish() }

@@ -12,6 +12,7 @@ final class TagLibraryTests: XCTestCase {
             for _ in 0..<5 where !acknowledge.isHittable { app.swipeUp() }
             acknowledge.tap()
         }
+        app.signUpIfAsked()
         XCTAssertTrue(app.buttons["tab_journal"].waitForExistence(timeout: 10))
         app.buttons["tab_journal"].tap()
         app.buttons["tab_add"].tap()

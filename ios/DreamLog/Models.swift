@@ -4,6 +4,7 @@ func newID() -> String { UUID().uuidString.lowercased() }
 
 nonisolated struct Me: Codable, Sendable {
     var userId: String
+    var email: String?
     var timezone: String?
     var reminderWeekday: Int?
     var useHistory: Bool
@@ -65,6 +66,7 @@ nonisolated enum APIError: Error, Equatable {
     }
 }
 
+nonisolated struct AccountReply: Decodable { var userId: String }
 nonisolated struct ServerError: Decodable { var error: String; var message: String; var currentRevision: Int? }
 nonisolated enum IdentityError: Error { case keychainFailed(status: Int32), invalidIdentity }
 nonisolated enum StoreError: Error { case openFailed, statementFailed(code: Int32), filesFailed }

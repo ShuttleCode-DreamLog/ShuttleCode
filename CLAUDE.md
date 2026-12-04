@@ -38,7 +38,10 @@ WHEN: the user opens Settings
 THEN: the privacy text shows the same six parts as the first-launch notice (what is sent to AI; deletion vs provider retention; who can read the server journal; where permission switches live; recording deletion rules; deleting the whole journal and course-project end), read from the same constants as the notice.
 
 WHEN: the app needs to call the backend
-THEN: it creates or loads a random lowercase UUID on first launch, stores it only in Keychain (device-only, not iCloud-synced), sends it on every request as Authorization: Bearer <user_id>, never shows the ID in the UI, and never uses a temporary fallback ID if Keychain read fails.
+THEN: it loads the account's lowercase UUID that sign-up or sign-in returned, stores it only in Keychain (device-only, not iCloud-synced), sends it on every request as Authorization: Bearer <user_id>, never shows the ID in the UI, and never uses a temporary fallback ID if Keychain read fails.
+
+WHEN: the notice is acknowledged and the phone has no account (`login` branch, 3 December 2026)
+THEN: a sign-in screen offers Sign in and Create account with email and password; `POST /v1/accounts` or `POST /v1/sessions` is the only request sent before an account exists, the returned user ID goes to Keychain, and the app then loads that account's journal. Settings shows the account's email and Sign out, which keeps the server journal and erases this phone's copy, identity and acknowledgments, returning to the notice and sign-in.
 
 WHEN: AppModel.load() runs after the notice is acknowledged
 THEN: it fetches GET /v1/me, and may send at most one PUT /v1/me per launch to align timezone and reminder fields with the phone while preserving the server-returned history switch until the user changes it in Settings.
@@ -53,7 +56,7 @@ WHEN: the deployed server process starts
 THEN: it runs under the course stack (Starlette on Granian with HTTPS), opens the SQLite database with the base schema, resolves users via resolve_user, and exposes GET /v1/me, PUT /v1/me, and DELETE /v1/me with ownership enforced on every record.
 
 WHEN: the user confirms Delete my journal while the app is not busy
-THEN: the app cancels in-flight requests, calls DELETE /v1/me, then removes local store, cached data, relevant defaults, and the Keychain identity, and returns the user to the first-launch notice with a new ID; the server holds no rows for that user after a successful deletion.
+THEN: the app cancels in-flight requests, calls DELETE /v1/me, then removes local store, cached data, relevant defaults, and the Keychain identity, and returns the user to the first-launch notice and sign-in; the server holds no rows for that user, including the account, after a successful deletion.
 
 ### TODO checkbox
 
@@ -61,6 +64,7 @@ THEN: the app cancels in-flight requests, calls DELETE /v1/me, then removes loca
 - expose get/put/deletev1/me with bearer user id
 - store journal id in keychain and gate api calls behind privacy notice
 - build settings with privacy text, history switch, and delete my journal
+- sign up and sign in with email and password after the notice; sign out in Settings (`login` branch, schema version 11)
 
 ### Current implementation direction
 Read the project wiki for top-level design. Foundation, text journals, Notes CRUD and extensible Profile fields are implemented locally; preserve the same API and business logic for cloud deployment. The backend is deployed on a Google Cloud Ubuntu VM at https://34.66.84.214 (docs/ProductionTransition.md); only the app's Release configuration points `DREAMLOG_SERVER_URL` there; Debug builds use the backend on the developer's Mac (Server Targets rule above, 21 October 2026). See docs/Architecture.md, docs/API.md, docs/LocalDevelopment.md and docs/ProductionTransition.md. Record any later deployment/database/release differences explicitly.

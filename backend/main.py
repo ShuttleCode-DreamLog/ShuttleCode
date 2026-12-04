@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.routing import Route
 import httpx
+import accounts
 import analysis
 import config
 import db
@@ -89,7 +90,9 @@ async def fault(request):
     raise RuntimeError(body.text)
 
 
-routes = [Route("/v1/me", get_me, methods=["GET"]), Route("/v1/me", put_me, methods=["PUT"]), Route("/v1/me", delete_me, methods=["DELETE"])]
+# Signing up and signing in are the only routes without a Bearer user ID; both answer with the account's ID.
+routes = [Route("/v1/accounts", accounts.register, methods=["POST"]), Route("/v1/sessions", accounts.sign_in, methods=["POST"])]
+routes.extend([Route("/v1/me", get_me, methods=["GET"]), Route("/v1/me", put_me, methods=["PUT"]), Route("/v1/me", delete_me, methods=["DELETE"])])
 routes.extend([
     Route("/v1/tag-library", tag_library.list_library, methods=["GET"]),
     Route("/v1/tag-library", tag_library.create_tag, methods=["POST"]),

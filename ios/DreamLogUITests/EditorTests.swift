@@ -15,6 +15,7 @@ final class EditorTests: XCTestCase {
             }
             acknowledge.tap()
         }
+        app.signUpIfAsked()
         XCTAssertTrue(app.buttons["tab_notes"].waitForExistence(timeout: 10))
         app.buttons["tab_notes"].tap()
         app.buttons["addNote"].tap()
@@ -96,6 +97,7 @@ final class EditorTests: XCTestCase {
             for _ in 0..<4 where !(acknowledge.exists && acknowledge.isHittable) { app.swipeUp() }
             acknowledge.tap()
         }
+        app.signUpIfAsked()
         XCTAssertTrue(app.buttons["tab_add"].waitForExistence(timeout: 10))
         app.buttons["tab_add"].tap()
         let text = app.textViews["journalText"]
