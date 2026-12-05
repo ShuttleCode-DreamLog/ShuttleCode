@@ -233,6 +233,11 @@ async def related_context(task, dream, sources):
         return []
 
 
+def memory_body(memory, zone):
+    when = (f"Event date: {memory['event_date']} ({memory['event_precision']})" if memory['event_date'] else f"From a weekly check-in opened {memory['opened_date']}" if memory['opened_date'] else 'Event date unknown')
+    return '\n'.join([memory['text'], when, f"Recorded: {local_day(memory['recorded_at'], zone).isoformat()}"] + (['Ongoing'] if memory['is_ongoing'] else []))
+
+
 def zone_of(name):
     try:
         return ZoneInfo(name) if name else timezone.utc

@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS messages (
     model TEXT,
     instruction_version TEXT,
     created_at INTEGER NOT NULL,
+    -- Version 13: the life fact the AI wrote from this user message for the Save to Life notes card.
+    fact TEXT,
     CHECK((dream_id IS NOT NULL)+(checkin_id IS NOT NULL)=1)
 );
 
@@ -138,6 +140,15 @@ CREATE TABLE IF NOT EXISTS conversations (
     goal TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
+);
+
+-- Version 13: life notes the user attached to a dream's discussion; each turn sends them as memory sources.
+CREATE TABLE IF NOT EXISTS conversation_memories (
+    dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
+    memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(dream_id, memory_id)
 );
 
 CREATE TABLE IF NOT EXISTS discussion_corrections (

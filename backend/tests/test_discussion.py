@@ -232,6 +232,48 @@ async def test_history_switch_and_indirect_sources(client, chat, clock):
     assert '## ANALYSIS' not in chat.calls[-1]['instruction'] and '## M1' not in chat.calls[-1]['instruction']
 
 
+async def test_attached_notes_go_to_every_turn(client, chat, clock):
+    headers, user, dream_id = await journal(client)
+    memory_id = await note(client, headers, 'Unrelated shoes.', event_date='2026-01-01')
+    attach = lambda memory, dream=dream_id, as_user=headers: client.put(f'/v1/dreams/{dream}/conversation/memories/{memory}', headers=as_user)
+    response = await attach(memory_id)
+    assert response.status_code == 200 and [entry['id'] for entry in response.json()['conversation']['memories']] == [memory_id]
+    assert (await attach(memory_id)).status_code == 200 and len((await conversation(client, headers, dream_id))['memories']) == 1
+    # Another user's note or dream grants nothing.
+    other = credential()
+    assert (await attach(memory_id, as_user=other)).status_code == 404
+    _, _, foreign = await journal(client, headers=other)
+    assert (await attach(memory_id, dream=foreign, as_user=other)).status_code == 404
+    assert (await attach(await note(client, other, 'Theirs.'))).status_code == 404
+    chat.replies.append('OFFER: none\nOne.')
+    done = events((await ask(client, headers, dream_id))[0])[-1][1]
+    assert [entry['label'] for entry in done['message']['context']] == ['DREAM', 'M1'] and 'Unrelated shoes.' in chat.calls[-1]['instruction']
+    chat.replies.append('OFFER: none\nTwo.')
+    await ask(client, headers, dream_id, 'Again')
+    assert 'Unrelated shoes.' in chat.calls[-1]['instruction']
+    # The cap counts only other notes.
+    for text in ('a', 'b'):
+        assert (await attach(await note(client, headers, text))).status_code == 200
+    assert (await attach(await note(client, headers, 'c'))).status_code == 409 and (await attach(memory_id)).status_code == 200
+    # Detaching a note a reply was given restarts the discussion, and later turns leave it out.
+    response = await client.delete(f'/v1/dreams/{dream_id}/conversation/memories/{memory_id}', headers=headers)
+    assert response.status_code == 200 and {message['state'] for message in response.json()['conversation']['messages']} == {'stale'}
+    chat.replies.append('OFFER: none\nThree.')
+    await ask(client, headers, dream_id, 'Third')
+    assert 'Unrelated shoes.' not in chat.calls[-1]['instruction']
+    # A note kept out of AI use cannot be attached and stops being sent; history off sends none.
+    kept = await note(client, headers, 'Private.', allow_analysis=False)
+    assert (await attach(kept)).status_code == 403
+    attached = (await conversation(client, headers, dream_id))['memories'][0]['id']
+    memory = (await client.get(f'/v1/memories/{attached}', headers=headers)).json()['memory']
+    assert (await client.put(f'/v1/memories/{attached}', headers=headers, json={'base_revision': memory['revision'], 'text': memory['text'], 'allow_analysis': False})).status_code == 200
+    assert (await conversation(client, headers, dream_id))['memories'][0]['allow_analysis'] is False
+    assert (await client.put('/v1/me', headers=headers, json={'use_history': False})).status_code == 200
+    chat.replies.append('OFFER: none\nFour.')
+    await ask(client, headers, dream_id, 'Fourth')
+    assert '## M' not in chat.calls[-1]['instruction']
+
+
 async def test_change_during_a_turn_saves_nothing(client, chat, monkeypatch):
     headers, _, dream_id = await journal(client)
     async def changing(instruction, messages):
@@ -263,3 +305,37 @@ async def test_stream_adapter(endpoint):
             async for _ in providers.stream_text('Instruction.', []):
                 pass
         assert raised.value.category == category
+
+
+async def test_fact_is_written_once_from_the_message_and_allowed_notes(client, chat, clock, monkeypatch):
+    calls = []
+    async def complete_json(instruction, content, schema, name, answer_type, temperature=None):
+        calls.append(content)
+        return answer_type(fact='  I want to keep in touch with  my old friend. ')
+    monkeypatch.setattr(providers, 'complete_json', complete_json)
+    headers, user, dream_id = await journal(client)
+    await note(client, headers, 'Started pottery class on Tuesdays.')
+    await note(client, headers, 'Private diary line.', allow_analysis=False)
+    chat.replies.append('OFFER: remember_in_profile\nThat reunion sounds warm.')
+    _, message_id = await ask(client, headers, dream_id, 'I met my old friend last week.')
+    write = lambda message=message_id, dream=dream_id, as_user=headers: client.post(f'/v1/dreams/{dream}/conversation/messages/{message}/fact', headers=as_user)
+    response = await write()
+    assert response.status_code == 200 and response.json() == {'fact': 'I want to keep in touch with my old friend.'}
+    assert 'I met my old friend last week.' in calls[0] and 'That reunion sounds warm.' in calls[0] and 'pottery' in calls[0] and 'Private diary' not in calls[0]
+    # Kept on the message: a second ask makes no call, and the conversation returns it.
+    assert (await write()).json()['fact'] == 'I want to keep in touch with my old friend.' and len(calls) == 1
+    assert next(m for m in (await conversation(client, headers, dream_id))['messages'] if m['id'] == message_id)['fact'] == 'I want to keep in touch with my old friend.'
+    # Another user's dream or message grants nothing.
+    other = credential()
+    assert (await write(as_user=other)).status_code == 404
+    # A message the reply did not offer as a life note gets no fact; with history off no note is sent.
+    chat.replies.append('OFFER: none\nNoted.')
+    _, plain = await ask(client, headers, dream_id, 'It was cold.')
+    assert (await write(plain)).status_code == 409 and (await write(str(uuid4()))).status_code == 404
+    assert (await client.put('/v1/me', headers=headers, json={'use_history': False})).status_code == 200
+    chat.replies.append('OFFER: remember_in_profile\nA new job is a big change.')
+    _, job = await ask(client, headers, dream_id, 'I started a new job.')
+    assert (await write(job)).status_code == 200 and 'pottery' not in calls[-1]
+    # A restarted discussion offers nothing.
+    await client.post(f'/v1/dreams/{dream_id}/conversation/restart', headers=headers)
+    assert (await write(job)).status_code == 409

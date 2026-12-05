@@ -92,14 +92,18 @@ async def test_new_routes_require_bearer(client):
         assert (await client.request(method,path,json=note())).status_code == 401
 
 
-@pytest.mark.parametrize('version', [1, 2, 3, 4, 5, 6, 7, 8, 9])
+@pytest.mark.parametrize('version', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 async def test_additive_upgrade_keeps_existing_records(tmp_path, version):
     path = tmp_path / 'v1.db'
     connection = sqlite3.connect(path)
     # Before version 10 the tasks table had no title_note type, which only a copy of the table can add.
-    schema = Path(db.__file__).with_name('schema.sql').read_text().replace(",'title_note')", ")")
-    connection.executescript(schema)
-    connection.execute('ALTER TABLE memories DROP COLUMN title_generated')
+    schema = Path(db.__file__).with_name('schema.sql').read_text()
+    connection.executescript(schema.replace(",'title_note')", ")") if version < 10 else schema)
+    # Version 13 adds the discussion's attached notes and the fact on a message.
+    connection.execute('ALTER TABLE messages DROP COLUMN fact')
+    connection.execute('DROP TABLE conversation_memories')
+    if version < 10:
+        connection.execute('ALTER TABLE memories DROP COLUMN title_generated')
     # Version 9 came from two branches: the title owner, and patterns made by hand and dismissed (`dismissed_at` is added
     # only by the upgrade, so schema.sql lacks it already).
     if version < 9:
@@ -154,6 +158,8 @@ async def test_additive_upgrade_keeps_existing_records(tmp_path, version):
         assert await upgraded.execute_fetchall("SELECT 1 FROM pragma_table_info('dreams') WHERE name='favorite_visual_id'")
         assert not await upgraded.execute_fetchall('SELECT * FROM dream_vectors')
         assert not await upgraded.execute_fetchall('SELECT * FROM current_occurrences')
+        assert not await upgraded.execute_fetchall('SELECT * FROM conversation_memories')
+        assert await upgraded.execute_fetchall("SELECT 1 FROM pragma_table_info('messages') WHERE name='fact'")
         assert not await upgraded.execute_fetchall('PRAGMA foreign_key_check')
     finally:
         await upgraded.close()

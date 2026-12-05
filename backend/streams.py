@@ -42,7 +42,7 @@ def read_control(held, word, final):
 
 
 def message_value(row, context=()):
-    return {**{key: row[key] for key in ('id', 'seq', 'role', 'text', 'state', 'reply_to', 'offer', 'created_at')}, 'context': list(context)}
+    return {**{key: row[key] for key in ('id', 'seq', 'role', 'text', 'state', 'reply_to', 'offer', 'fact', 'created_at')}, 'context': list(context)}
 
 
 def event(name, value):
