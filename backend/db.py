@@ -71,7 +71,7 @@ async def open_database(path):
             await rwdb.execute(f"PRAGMA {setting}")
         version = (await rwdb.execute_fetchall("PRAGMA user_version"))[0][0]
         exists = await rwdb.execute_fetchall("SELECT 1 FROM sqlite_master WHERE name='users'")
-        if (version or exists) and version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, config.SCHEMA_VERSION):
+        if (version or exists) and version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, config.SCHEMA_VERSION):
             raise RuntimeError(f"Schema version {version}; expected {config.SCHEMA_VERSION}")
         # Additive upgrades preserve journals, profiles and notes from earlier versions.
         schema = Path(__file__).with_name("schema.sql").read_text()
@@ -98,6 +98,9 @@ COMMIT;""")
         # Version 9 marks dismissed patterns; they keep their tags so neither the pattern nor its tags are offered to the AI again.
         if "dismissed_at" not in {row["name"] for row in await rwdb.execute_fetchall("PRAGMA table_info(pattern_groups)")}:
             await rwdb.execute("ALTER TABLE pattern_groups ADD COLUMN dismissed_at INTEGER")
+        # Version 12 names which saved image is the journal thumbnail; CREATE TABLE IF NOT EXISTS leaves older dreams without the column.
+        if "favorite_visual_id" not in {row["name"] for row in await rwdb.execute_fetchall("PRAGMA table_info(dreams)")}:
+            await rwdb.execute("ALTER TABLE dreams ADD COLUMN favorite_visual_id TEXT")
         await load_vectors()
         return rwdb
     except BaseException:

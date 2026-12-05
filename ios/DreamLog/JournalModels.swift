@@ -44,6 +44,7 @@ nonisolated struct Dream: Codable, Sendable, Identifiable {
     var createdAt: Date
     var updatedAt: Date
     var customTags: [LibraryTag]? = nil
+    var favoriteVisualId: String? = nil
 }
 
 nonisolated enum TaskType: String, Codable, Sendable {
@@ -126,7 +127,7 @@ nonisolated struct JournalItem: Codable, Sendable, Identifiable {
     // Optional until every server has been deployed with it (SkeletalContracts.md, working agreement 3).
     var tags: [ItemTag]?
     var status: ServerStatus
-    var favoriteVisualId: String?
+    var favoriteVisualId: String? = nil
     var updatedAt: Date
 }
 
@@ -171,6 +172,12 @@ nonisolated struct Draft: Codable, Sendable {
         dreamDate = dream.dreamDate; source = dream.source; permissions = dream.permissions
         baseRevision = dream.revision; unsent = false
         tagIds = dream.customTags?.map(\.id)
+    }
+    // An untouched text composer is not a journal entry; uncertain saves and recordings must remain recoverable.
+    var isEmptyNewText: Bool {
+        source == .text && baseRevision == 0 && !unconfirmed && !conflict && sentText == nil
+            && audioFile == nil && audioMs == nil && !audioUploaded && !audioSendStarted
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var save: DreamSave { DreamSave(baseRevision: baseRevision, text: text, dreamDate: dreamDate, title: title, mood: mood, source: source, permissions: baseRevision == 0 ? permissions : nil, tagIds: tagIds) }
     func matches(_ dream: Dream) -> Bool { text == dream.text && title == dream.title && mood == dream.mood && dreamDate == dream.dreamDate && (tagIds == nil || Set(tagIds ?? []) == Set(dream.customTags?.map(\.id) ?? [])) }

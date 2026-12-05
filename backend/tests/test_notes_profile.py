@@ -151,6 +151,7 @@ async def test_additive_upgrade_keeps_existing_records(tmp_path, version):
         assert not await upgraded.execute_fetchall('SELECT * FROM pattern_groups')
         assert not await upgraded.execute_fetchall('SELECT * FROM pattern_dreams')
         assert await upgraded.execute_fetchall("SELECT 1 FROM pragma_table_info('pattern_groups') WHERE name='dismissed_at'")
+        assert await upgraded.execute_fetchall("SELECT 1 FROM pragma_table_info('dreams') WHERE name='favorite_visual_id'")
         assert not await upgraded.execute_fetchall('SELECT * FROM dream_vectors')
         assert not await upgraded.execute_fetchall('SELECT * FROM current_occurrences')
         assert not await upgraded.execute_fetchall('PRAGMA foreign_key_check')

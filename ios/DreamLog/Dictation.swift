@@ -91,7 +91,7 @@ final class Dictation {
             analyzer = nil
             stopAudio()
             phase = .idle
-            error = "Voice input stopped. What was heard is kept."
+            self.error = "Voice input stopped. What was heard is kept."
         } catch {}
     }
 

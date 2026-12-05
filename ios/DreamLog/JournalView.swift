@@ -103,7 +103,7 @@ struct DreamCard: View {
             Text(glyph(mood)).font(.glyph).foregroundStyle(Color.motif)
         }
         .multilineTextAlignment(.leading)
-        .card()
+        .journalCard(dreamId: row.id, visualId: row.item?.favoriteVisualId)
     }
 }
 

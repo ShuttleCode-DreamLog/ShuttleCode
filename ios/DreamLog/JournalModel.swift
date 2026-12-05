@@ -11,9 +11,11 @@ final class JournalModel {
     var error: String?
     var isLoading = false
     var rows: [JournalRow] {
-        let draftByID = Dictionary(uniqueKeysWithValues: drafts.map { ($0.dreamId, $0) })
+        // Old empty drafts and list snapshots must not flash a row while an editor is closing.
+        let visibleDrafts = drafts.filter { !$0.isEmptyNewText }
+        let draftByID = Dictionary(uniqueKeysWithValues: visibleDrafts.map { ($0.dreamId, $0) })
         let itemIDs = Set(items.map(\.id))
-        let local = drafts.filter { !itemIDs.contains($0.dreamId) && ($0.baseRevision == 0 || $0.unsent) }
+        let local = visibleDrafts.filter { !itemIDs.contains($0.dreamId) && ($0.baseRevision == 0 || $0.unsent) }
             .map { JournalRow(id: $0.dreamId, draft: $0) }
         return local + items.map { JournalRow(id: $0.id, item: $0, draft: draftByID[$0.id]) }
     }

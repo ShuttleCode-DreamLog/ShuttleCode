@@ -148,7 +148,7 @@ struct DreamEditorView: View {
             Button("Save dream") { saveAndClose() }.buttonStyle(.primary).disabled(!saveable(draft)).accessibilityIdentifier("saveDream")
         }.padding(.top, 8)
     }
-    // A new dream with no text is only dropped on the way out, so it counts as nothing to save, as close() treats it.
+    // A new text dream stays in memory until it has content; leaving an empty composer saves nothing.
     private func saveable(_ draft: Draft) -> Bool {
         draft.baseRevision != 0 || draft.unconfirmed || !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

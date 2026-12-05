@@ -60,7 +60,7 @@ struct HomeView: View {
                 }
             }
             .multilineTextAlignment(.leading)
-            .card()
+            .journalCard(dreamId: row.id, visualId: row.item?.favoriteVisualId)
         }.buttonStyle(.plain)
     }
 }

@@ -9,6 +9,8 @@ nonisolated struct LibraryTag: Codable, Sendable, Identifiable {
 nonisolated struct TagLibraryResponse: Decodable { var tags: [LibraryTag] }
 nonisolated struct LibraryTagResponse: Decodable { var tag: LibraryTag }
 nonisolated struct LibraryTagName: Encodable { var text: String }
+nonisolated struct TagSuggestionsResponse: Decodable { var suggestions: [String] }
+nonisolated struct TagSuggestionsRequest: Encodable { var requirements: String; var previous: [String] }
 nonisolated struct DreamTagSelection: Encodable { var tagIds: [String] }
 
 extension LibraryTag {
@@ -27,6 +29,22 @@ extension LibraryTag {
 @Observable
 final class TagLibraryModel {
     var tags: [LibraryTag] = []
+    var suggestions = ["Family", "Friends", "Home", "School", "Work", "Travel", "Nature", "Water", "Animals", "Flying", "Falling", "Being chased", "Lost", "Joy", "Calm", "Fear"]
+    var generating = false
+    var suggestionError: String?
+
+    func regenerate(_ app: AppModel, requirements: String) async {
+        guard !busy, !generating, app.noticeSeen, !app.deleting, let client = app.client else { return }
+        busy = true; generating = true; suggestionError = nil
+        defer { busy = false; generating = false }
+        let epoch = app.journalEpoch
+        let result = await client.regenerateTagSuggestions(requirements: requirements, previous: suggestions)
+        guard epoch == app.journalEpoch, !app.deleting else { return }
+        switch result {
+        case let .success(value): suggestions = value.suggestions
+        case let .failure(failure): suggestionError = failure.message
+        }
+    }
     var busy = false
     var loaded = false
     var error: String?
@@ -123,6 +141,14 @@ private struct TagLibraryOverlay: View {
     @State private var editingTag: LibraryTag?
     @State private var deleting: LibraryTag?
     @State private var name = ""
+    @State private var showingSuggestions = false
+    @State private var showingRegenerate = false
+    @State private var requirements = ""
+    private var suggestedTags: [String] {
+        library.suggestions.filter { suggestion in
+            !library.tags.contains { $0.text.caseInsensitiveCompare(suggestion) == .orderedSame }
+        }
+    }
     @ScaledMetric(relativeTo: .body) private var dotSize = 17
     private var validName: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.unicodeScalars.count <= app.limits.maxTagChars
@@ -133,7 +159,7 @@ private struct TagLibraryOverlay: View {
             HStack {
                 Text("Tags").font(.system(size: 30, design: .serif))
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { dismiss() }.accessibilityIdentifier("tagLibraryCancel")
                 Button("Done") {
                     Task {
                         saving = true; saveError = false
@@ -143,41 +169,74 @@ private struct TagLibraryOverlay: View {
                     }
                 }.fontWeight(.semibold).disabled(!library.loaded).accessibilityIdentifier("tagLibraryDone")
             }
+            Picker("Tag pages", selection: $showingSuggestions) {
+                Text("My tags").tag(false)
+                Text("Suggested tags").tag(true)
+            }.pickerStyle(.segmented).accessibilityIdentifier("tagPages")
+            if showingSuggestions {
+                Button("Regenerate suggestions", systemImage: "arrow.clockwise") { showingRegenerate = true }
+                    .disabled(!library.loaded)
+                    .accessibilityIdentifier("regenerateTagSuggestions")
+                if library.generating {
+                    ProgressView("Generating suggestions…").tint(.white)
+                }
+                if let error = library.suggestionError { Text(error).font(.callout).accessibilityIdentifier("tagSuggestionError") }
+            }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(library.tags) { tag in
-                        HStack(spacing: 12) {
+                if showingSuggestions {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if suggestedTags.isEmpty { Text("No new suggestions. Regenerate to see more.") }
+                        ForEach(suggestedTags, id: \.self) { suggestion in
                             Button {
-                                if selected.contains(tag.id) { selected.remove(tag.id) }
-                                else if selected.count < 50 { selected.insert(tag.id) }
+                                editingTag = nil; name = suggestion; editingName = true
                             } label: {
-                                HStack(spacing: 14) {
-                                    Circle().fill(tag.tint).frame(width: dotSize, height: dotSize)
-                                    Text(tag.text).font(.body).multilineTextAlignment(.leading)
+                                HStack {
+                                    Text(suggestion)
                                     Spacer()
-                                    if selected.contains(tag.id) { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
-                                }.contentShape(Rectangle()).padding(.vertical, 14)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(tag.text)
-                            .accessibilityAddTraits(selected.contains(tag.id) ? .isSelected : [])
-                            Menu {
-                                Button("Rename", systemImage: "pencil") { editingTag = tag; name = tag.text; editingName = true }
-                                Button("Delete from tag library", systemImage: "trash", role: .destructive) { deleting = tag }
-                            } label: {
-                                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                            }.accessibilityLabel("Manage \(tag.text)")
+                                    Image(systemName: "plus")
+                                }.padding(.vertical, 14).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .disabled(!library.loaded || selected.count >= 50)
+                                .accessibilityIdentifier("suggestedTag_\(suggestion)")
                         }
                     }
-                    Button {
-                        editingTag = nil; name = ""; editingName = true
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "plus").frame(width: dotSize)
-                            Text("Add another tag")
-                        }.padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).disabled(!library.loaded)
-                        .accessibilityIdentifier("addAnotherTag")
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(library.tags) { tag in
+                            HStack(spacing: 12) {
+                                Button {
+                                    if selected.contains(tag.id) { selected.remove(tag.id) }
+                                    else if selected.count < 50 { selected.insert(tag.id) }
+                                } label: {
+                                    HStack(spacing: 14) {
+                                        Circle().fill(tag.tint).frame(width: dotSize, height: dotSize)
+                                        Text(tag.text).font(.body).multilineTextAlignment(.leading)
+                                        Spacer()
+                                        if selected.contains(tag.id) { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
+                                    }.contentShape(Rectangle()).padding(.vertical, 14)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(tag.text)
+                                .accessibilityIdentifier("libraryTag_\(tag.text)")
+                                .accessibilityAddTraits(selected.contains(tag.id) ? .isSelected : [])
+                                Menu {
+                                    Button("Rename", systemImage: "pencil") { editingTag = tag; name = tag.text; editingName = true }
+                                    Button("Delete from tag library", systemImage: "trash", role: .destructive) { deleting = tag }
+                                } label: {
+                                    Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                                }.accessibilityLabel("Manage \(tag.text)")
+                            }
+                        }
+                        Button {
+                            editingTag = nil; name = ""; editingName = true
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "plus").frame(width: dotSize)
+                                Text("Add another tag")
+                            }.padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(.plain).disabled(!library.loaded)
+                            .accessibilityIdentifier("addAnotherTag")
+                    }
                 }
             }
             .accessibilityIdentifier("tagLibraryList")
@@ -198,6 +257,16 @@ private struct TagLibraryOverlay: View {
             selected = Set(selectedIDs)
             await library.load(app)
             if library.loaded { selected.formIntersection(Set(library.tags.map(\.id))) }
+        }
+        .alert("Regenerate suggested tags", isPresented: $showingRegenerate) {
+            TextField("Requirements (optional)", text: $requirements)
+                .accessibilityIdentifier("tagSuggestionRequirements")
+            Button("Confirm") { Task { await library.regenerate(app, requirements: requirements) } }
+                .disabled(requirements.unicodeScalars.count > 1000)
+                .accessibilityIdentifier("confirmTagRegeneration")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Any preferences for the new tags? Leave blank for general suggestions.")
         }
         .alert(editingTag == nil ? "Add another tag" : "Rename tag", isPresented: $editingName) {
             TextField("Tag name", text: $name)

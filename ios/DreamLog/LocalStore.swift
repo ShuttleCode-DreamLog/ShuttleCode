@@ -71,6 +71,7 @@ actor LocalStore {
     }
     func saveDraft(_ draft: Draft) -> Result<Void, StoreError> {
         guard let database else { return .failure(.openFailed) }
+        if draft.isEmptyNewText { return deleteDraft(draft.dreamId) }
         guard let permissions = try? JSONEncoder().encode(draft.permissions), let permissionText = String(data: permissions, encoding: .utf8) else { return .failure(.filesFailed) }
         let columns = ["dream_id", "text", "title", "mood", "dream_date", "source", "permissions", "base_revision", "unsent", "conflict", "audio_file", "audio_ms", "audio_uploaded", "audio_send_started", "unconfirmed", "sent_text", "updated_at", "tag_ids"]
         let sql = "INSERT INTO drafts(\(columns.joined(separator: ","))) VALUES(\(Array(repeating: "?", count: columns.count).joined(separator: ","))) ON CONFLICT(dream_id) DO UPDATE SET \(columns.dropFirst().map { "\($0)=excluded.\($0)" }.joined(separator: ","))"

@@ -62,6 +62,7 @@ async def complete(connection, task):
 
 
 async def release(connection, timestamp):
+    await connection.execute("UPDATE tasks SET status='failed',error_code='generation_uncertain',updated_at=? WHERE type='generate_image' AND status='running' AND provider_op_id IS NOT NULL", (timestamp,))
     # One task runs at a time, so a row still running here belongs to no handler: a restart or an error outside a handler left it.
     await connection.execute("UPDATE tasks SET status='waiting',run_after=?,updated_at=? WHERE status='running' AND attempts<?", (timestamp, timestamp, config.MAX_ATTEMPTS))
     await connection.execute("UPDATE tasks SET status='failed',error_code='internal',updated_at=? WHERE status='running'", (timestamp,))
@@ -74,7 +75,7 @@ async def restart():
         await release(connection, timestamp)
         for row in stuck:
             await records.schedule_processing(connection, row["dream_id"])
-        await connection.execute("UPDATE tasks SET status='waiting',attempts=0,error_code=NULL,run_after=?,updated_at=? WHERE status='failed' AND error_code='provider_config'", (timestamp, timestamp))
+        await connection.execute("UPDATE tasks SET status='waiting',attempts=0,error_code=NULL,run_after=?,updated_at=? WHERE status='failed' AND error_code='provider_config' AND type<>'generate_image'", (timestamp, timestamp))
 
 
 async def claim():
@@ -177,7 +178,7 @@ async def retry_task(request):
             if reached:
                 raise RequestError(429, reached, LIMIT_MESSAGES[reached])
             timestamp = config.now()
-            await connection.execute("UPDATE tasks SET status='waiting',attempts=0,error_code=NULL,run_after=?,updated_at=? WHERE id=?", (timestamp, timestamp, task_id))
+            await connection.execute("UPDATE tasks SET status='waiting',attempts=0,error_code=NULL,provider_op_id=CASE WHEN type='generate_image' THEN NULL ELSE provider_op_id END,run_after=?,updated_at=? WHERE id=?", (timestamp, timestamp, task_id))
         task = (await connection.execute_fetchall("SELECT * FROM tasks WHERE id=?", (task_id,)))[0]
     wake.set()
     return json_response({"task": task_value(task)})

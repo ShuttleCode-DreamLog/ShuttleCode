@@ -138,6 +138,22 @@ final class APIClient {
         let result: Result<ProfileResponse, APIError> = decode(await response(method: "PUT", path: "v1/me/profile", body: body))
         return result.map(\.profile)
     }
+    func loadVisuals(_ dreamID: String) async -> Result<VisualPage, APIError> {
+        decode(await response(method: "GET", path: "v1/dreams/\(dreamID)/visuals"))
+    }
+    func generateVisual(_ dreamID: String, _ value: VisualRequest) async -> Result<VisualPage, APIError> {
+        await send("POST", "v1/dreams/\(dreamID)/visuals", value)
+    }
+    func loadVisual(_ dreamID: String, visualID: String) async -> Result<Data, APIError> {
+        await response(method: "GET", path: "v1/dreams/\(dreamID)/visuals/\(visualID)")
+    }
+    func deleteVisual(_ dreamID: String, visualID: String) async -> Result<Void, APIError> {
+        await response(method: "DELETE", path: "v1/dreams/\(dreamID)/visuals/\(visualID)", empty: true).map { _ in () }
+    }
+    func saveFavoriteVisual(_ dreamID: String, visualID: String) async -> Result<Dream, APIError> {
+        let result: Result<DreamResponse, APIError> = await send("PUT", "v1/dreams/\(dreamID)/visuals/favorite", FavoriteVisualRequest(visualId: visualID))
+        return result.map(\.dream)
+    }
     func loadNotePhoto(_ memoryID: String, photoID: String) async -> Result<Data, APIError> {
         await response(method: "GET", path: "v1/memories/\(memoryID)/photos/\(photoID)")
     }
@@ -168,6 +184,9 @@ final class APIClient {
     }
     func loadTagLibrary() async -> Result<TagLibraryResponse, APIError> {
         decode(await response(method: "GET", path: "v1/tag-library"))
+    }
+    func regenerateTagSuggestions(requirements: String, previous: [String]) async -> Result<TagSuggestionsResponse, APIError> {
+        await send("POST", "v1/tag-library/suggestions", TagSuggestionsRequest(requirements: requirements, previous: previous))
     }
     func createLibraryTag(_ text: String) async -> Result<LibraryTag, APIError> {
         let result: Result<LibraryTagResponse, APIError> = await send("POST", "v1/tag-library", LibraryTagName(text: text))
