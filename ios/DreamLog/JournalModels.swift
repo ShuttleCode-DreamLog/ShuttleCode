@@ -35,9 +35,6 @@ nonisolated struct Dream: Codable, Sendable, Identifiable {
     var title: String?
     var mood: Mood?
     var source: DreamSource
-    var audioStatus: String
-    var audioMs: Int?
-    var heardText: String?
     var permissions: Permissions
     var tasks: [TaskInfo]
     var organization: Organization?
@@ -48,7 +45,7 @@ nonisolated struct Dream: Codable, Sendable, Identifiable {
 }
 
 nonisolated enum TaskType: String, Codable, Sendable {
-    case transcribe, organize, analyze, indexDream = "index_dream", matchPatterns = "match_patterns", refreshFindings = "refresh_findings", generateImage = "generate_image", generateVideo = "generate_video", unknown
+    case organize, analyze, indexDream = "index_dream", matchPatterns = "match_patterns", refreshFindings = "refresh_findings", generateImage = "generate_image", generateVideo = "generate_video", unknown
     init(from decoder: any Decoder) throws { self = TaskType(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
 }
 
@@ -121,7 +118,6 @@ nonisolated struct JournalItem: Codable, Sendable, Identifiable {
     var title: String?
     var mood: Mood?
     var revision: Int
-    var audioStatus: String
     var preview: String
     var summary: String?
     // Optional until every server has been deployed with it (SkeletalContracts.md, working agreement 3).
@@ -157,10 +153,6 @@ nonisolated struct Draft: Codable, Sendable {
     var baseRevision = 0
     var unsent = true
     var conflict = false
-    var audioFile: String?
-    var audioMs: Int?
-    var audioUploaded = false
-    var audioSendStarted = false
     var unconfirmed = false
     var sentText: String?
     var tagIds: [String]?
@@ -173,10 +165,9 @@ nonisolated struct Draft: Codable, Sendable {
         baseRevision = dream.revision; unsent = false
         tagIds = dream.customTags?.map(\.id)
     }
-    // An untouched text composer is not a journal entry; uncertain saves and recordings must remain recoverable.
+    // An untouched text composer is not a journal entry; uncertain saves must remain recoverable.
     var isEmptyNewText: Bool {
         source == .text && baseRevision == 0 && !unconfirmed && !conflict && sentText == nil
-            && audioFile == nil && audioMs == nil && !audioUploaded && !audioSendStarted
             && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var save: DreamSave { DreamSave(baseRevision: baseRevision, text: text, dreamDate: dreamDate, title: title, mood: mood, source: source, permissions: baseRevision == 0 ? permissions : nil, tagIds: tagIds) }

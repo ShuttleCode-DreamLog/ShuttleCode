@@ -72,7 +72,7 @@ Keep simulator signing enabled: Keychain tests require the signed test host. No 
 
 ## Another backend address or a physical phone
 
-To trust a certificate authority on a physical phone (the course server's `backend/deploy/dreamlog.crt` while it was in use, or the authority that signed your local backend's certificate), send the authority's certificate to the phone (AirDrop or email), install the downloaded profile in Settings, then turn on full trust for it under Settings → General → About → Certificate Trust Settings. This certificate is a certificate authority ([ProductionTransition.md](ProductionTransition.md)): trust it only on test phones and remove it when testing ends.
+To trust the authority that signed your local backend's certificate on a physical phone, send the authority's certificate to the phone (AirDrop or email), install the downloaded profile in Settings, then turn on full trust for it under Settings → General → About → Certificate Trust Settings. Trust it only on test phones and remove it when testing ends.
 
 The Xcode build setting `DREAMLOG_SERVER_URL` is the single app endpoint configuration: `https://127.0.0.1:8443` in both Debug and Release since 6 December 2026 (Release pointed at the course server `https://34.66.84.214` before). Override it in a local configuration or on the build command, for example `DREAMLOG_SERVER_URL=https://api.example.org`. The generated Info.plist supplies it to AppModel. Use the HTTPS origin only, without `/v1`.
 

@@ -44,7 +44,6 @@ extension FoundationTests {
     @Test func serverShapesDecodeAndUnknownValuesNeverBreakDecoding() throws {
         let dream = Data("""
         {"dream": {"id": "9f1e", "text": "By the lake.", "revision": 2, "dream_date": "2026-10-12", "title": null, "mood": "calm", "source": "text",
-          "audio_status": "none", "audio_ms": null, "heard_text": null,
           "permissions": {"transcription": true, "analysis": true, "discussion": true, "history": true, "patterns": true, "visuals": true},
           "tasks": [{"id": "t1", "type": "organize", "status": "failed", "error_code": "cap_reached", "dream_id": "9f1e", "subject_id": null, "source_revision": 2, "updated_at": 1760371200000},
                     {"id": "t2", "type": "index_dream", "status": "waiting", "error_code": null, "dream_id": "9f1e", "subject_id": null, "source_revision": 2, "updated_at": 1760371200000},
@@ -140,7 +139,7 @@ extension FoundationTests {
         #expect(journal.rows.count == 2 && journal.rows.allSatisfy { $0.status == .unsentDraft })
 
         BackendProtocol.state.withLock { $0.requests = [] }
-        let items = [first, second].map { "{\"id\":\"\($0.dreamId)\",\"dream_date\":\"\($0.dreamDate)\",\"title\":null,\"mood\":null,\"revision\":1,\"audio_status\":\"none\",\"preview\":\"\($0.text)\",\"summary\":null,\"status\":\"processing\",\"favorite_visual_id\":null,\"updated_at\":1}" }
+        let items = [first, second].map { "{\"id\":\"\($0.dreamId)\",\"dream_date\":\"\($0.dreamDate)\",\"title\":null,\"mood\":null,\"revision\":1,\"preview\":\"\($0.text)\",\"summary\":null,\"status\":\"processing\",\"favorite_visual_id\":null,\"updated_at\":1}" }
         enqueue([(200, Data("{\"items\":[],\"has_more\":false}".utf8)), (404, Data("{\"error\":\"not_found\",\"message\":\"Not found\"}".utf8)),
                  (201, try dreamResponse(journalDream(id: first.dreamId, text: first.text))),
                  (201, try dreamResponse(journalDream(id: second.dreamId, text: second.text))), (200, Data("{\"items\":[\(items.joined(separator: ","))],\"has_more\":false}".utf8))])

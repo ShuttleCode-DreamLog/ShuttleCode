@@ -1,5 +1,7 @@
 # Foundation verification — 8 October 2026
 
+Dated log. Entries about the course server (the Google Cloud VM at 34.66.84.214) describe a deployment that ended on 6 December 2026; since then the backend runs only on the developer's Mac.
+
 ## Completed on this Mac
 
 - Backend: Python 3.14.8, Granian 2.8.4, Starlette 1.7.0. `uv.lock` pins the dependency set; `uv sync --locked` succeeded through the local launcher.

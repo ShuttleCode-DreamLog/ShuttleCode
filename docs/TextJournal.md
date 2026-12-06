@@ -45,4 +45,4 @@ Deletion failure retains local text. Confirmed deletion removes the local draft;
 
 Voice recording/transcription, organization, analysis and generated media remain later wiki increments. No AI tasks are scheduled by this milestone. A subsequent foundation request adds Notes CRUD and Profile fields; see [Architecture.md](Architecture.md). Search here is literal text search; semantic search belongs to Increment 8.
 
-The server and mobile contracts are the same locally and on Ubuntu. Changing the HTTPS origin/TLS/storage paths requires configuration, not separate journal code. A managed database engine, App Store signing and release policy work are recorded in [ProductionTransition.md](ProductionTransition.md). No database schema migration was needed: this milestone uses Foundation's existing dreams and drafts tables.
+Changing the HTTPS origin/TLS/storage paths requires configuration, not separate journal code. No database schema migration was needed: this milestone uses Foundation's existing dreams and drafts tables.

@@ -12,8 +12,8 @@ The privacy notice and Settings render the same six `privacyParts` constants in 
 
 ## Remaining external acceptance
 
-The local backend implements Starlette on Granian with HTTPS, SQLite schema initialization, Bearer user resolution and owned GET/PUT/DELETE `/v1/me`. `backend/deploy/dreamlog.service` and `environment.example` provide the Ubuntu configuration. They are deployed on the course server at `https://34.66.84.214`; see [ProductionTransition.md](ProductionTransition.md).
+The local backend implements Starlette on Granian with HTTPS, SQLite schema initialization, Bearer user resolution and owned GET/PUT/DELETE `/v1/me`. It runs on the developer's Mac (`scripts/run-local.sh`).
 
-The current reminder value is null because reminders are a later increment. Server-side recording (audio sent to the backend), or a paid key with other provider terms, requires a new notice version. Course-end cleanup remains an operational release requirement; the notice states the project plan, not an already-running deletion schedule. See [ProductionTransition.md](ProductionTransition.md).
+The current reminder value is null because reminders are a later increment. Server-side recording (audio sent to the backend), or a paid key with other provider terms, requires a new notice version. Course-end cleanup remains an operational release requirement; the notice states the project plan, not an already-running deletion schedule.
 
 Regression results are recorded in [Verification.md](Verification.md).

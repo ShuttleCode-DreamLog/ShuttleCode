@@ -13,7 +13,6 @@ import config
 logger = logging.getLogger("dreamlog")
 TEXT_URL = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi/chat/completions"
 EMBED_URL = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/publishers/google/models/{model}:predict"
-TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 client = None
 credential = ("", 0.0)
 
@@ -44,26 +43,22 @@ def failure(status, body, model):
     return ProviderError(category, category != "provider_rejected")
 
 
-# Vertex AI takes a short-lived OAuth token instead of a key; Google issues them for an hour and never longer. On the server
-# the VM's own service account issues each through the metadata server, so no secret is stored; local development names a
-# command (`gcloud auth print-access-token`) that mints the next one from the developer's sign-in. Either way the token is
-# replaced a minute before it expires. A fixed VERTEX_ACCESS_TOKEN is used as given, for tests.
+# Vertex AI takes a short-lived OAuth token instead of a key; Google issues them for an hour and never longer. A command
+# (`gcloud auth print-access-token` unless VERTEX_TOKEN_COMMAND names another) mints the next one from the developer's
+# sign-in, and the token is replaced a minute before it expires. A fixed VERTEX_ACCESS_TOKEN is used as given, for tests.
 async def authorization():
     global credential
     if supplied := os.environ.get("VERTEX_ACCESS_TOKEN"):
         return {"Authorization": f"Bearer {supplied}"}
     if time.monotonic() >= credential[1]:
         try:
-            if command := os.environ.get("VERTEX_TOKEN_COMMAND"):
-                process = await asyncio.create_subprocess_exec(*shlex.split(command), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-                output, _ = await asyncio.wait_for(process.communicate(), 30)
-                if process.returncode or not output.strip():
-                    raise ValueError
-                credential = (output.decode().strip(), time.monotonic() + 3600 - 60)
-            else:
-                body = (await client.get(TOKEN_URL, headers={"Metadata-Flavor": "Google"}, timeout=5)).json()
-                credential = (body["access_token"], time.monotonic() + body["expires_in"] - 60)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, asyncio.TimeoutError):
+            command = os.environ.get("VERTEX_TOKEN_COMMAND", "gcloud auth print-access-token")
+            process = await asyncio.create_subprocess_exec(*shlex.split(command), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            output, _ = await asyncio.wait_for(process.communicate(), 30)
+            if process.returncode or not output.strip():
+                raise ValueError
+            credential = (output.decode().strip(), time.monotonic() + 3600 - 60)
+        except (ValueError, OSError, asyncio.TimeoutError):
             logger.error("provider_config token=unavailable")
             raise ProviderError("provider_config", True) from None
     return {"Authorization": f"Bearer {credential[0]}"}

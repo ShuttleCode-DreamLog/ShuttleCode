@@ -51,7 +51,7 @@ Implemented on the server; see [API.md](API.md#ai-tasks). The app has the target
 
 | Field | Type | Values |
 | --- | --- | --- |
-| `type` | string | `transcribe`, `organize`, `analyze`, `index_dream`, `match_patterns`, `refresh_findings`, `generate_image`, `generate_video` |
+| `type` | string | `organize`, `analyze`, `index_dream`, `match_patterns`, `refresh_findings`, `generate_image`, `generate_video` |
 | `status` | string | `waiting`, `running`, `completed`, `failed`, `canceled`, `obsolete` |
 | `error_code` | string or null | Set when `failed`, or `waiting` after a failed attempt |
 
@@ -67,7 +67,7 @@ Error codes with their own wording in the app (wiki 4.4.6): `cap_reached` and `c
 
 Implemented on the server; see [API.md](API.md#summary-and-tags). The app has the target `Organization` and `Tag` types below.
 
-`dream.tasks`: for the dream's present revision, the newest task of each type, without `generate_image` and `generate_video`; `transcribe` always counts. `dream.organization`: null until an organization output exists.
+`dream.tasks`: for the dream's present revision, the newest task of each type, without `generate_image` and `generate_video`. `dream.organization`: null until an organization output exists.
 
 ```json
 "organization": {

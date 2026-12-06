@@ -2,7 +2,7 @@ import os
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 MAX_VISUAL_BYTES = 10000000
 MAX_NOTE_PHOTOS = 5
 MAX_PHOTO_BYTES = 5000000
@@ -51,9 +51,10 @@ GROUP_EVIDENCE_LIMIT = 8
 PATTERN_PERIOD_DAYS = 30
 MAX_EXAMPLES = 20
 BACKFILL_SPACING_SECONDS = 20
-PORT = int(os.environ.get("PORT", "443"))
-TLS_CERT = Path(os.environ.get("TLS_CERT", "/home/ubuntu/dreamlog.crt"))
-TLS_KEY = Path(os.environ.get("TLS_KEY", "/home/ubuntu/dreamlog.key"))
+PORT = int(os.environ.get("PORT", "8443"))
+# The certificate scripts/run-local.sh makes; a phone test names one that carries the Mac's LAN address instead.
+TLS_CERT = Path(os.environ.get("TLS_CERT", Path(__file__).with_name(".local") / "server.crt"))
+TLS_KEY = Path(os.environ.get("TLS_KEY", Path(__file__).with_name(".local") / "server.key"))
 
 
 def data_directory():

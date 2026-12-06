@@ -76,7 +76,7 @@ def check_date(value):
 
 
 def dream_value(row, task_values, organization):
-    return {**{key: row[key] for key in ('id', 'text', 'revision', 'dream_date', 'title', 'mood', 'source', 'audio_status', 'audio_ms', 'heard_text', 'created_at', 'updated_at')}, 'permissions': {key: bool(row[f'allow_{key}']) for key in PERMISSIONS}, 'tasks': task_values, 'organization': organization, 'favorite_visual_id': row['favorite_visual_id']}
+    return {**{key: row[key] for key in ('id', 'text', 'revision', 'dream_date', 'title', 'mood', 'source', 'created_at', 'updated_at')}, 'permissions': {key: bool(row[f'allow_{key}']) for key in PERMISSIONS}, 'tasks': task_values, 'organization': organization, 'favorite_visual_id': row['favorite_visual_id']}
 
 
 def tag_value(tag, correction):
@@ -116,11 +116,11 @@ async def tag_lists(identity, dreams):
 
 
 def journal_item(row, status, summary, tags, similarity=None):
-    return {**{key: row[key] for key in ('id', 'dream_date', 'title', 'mood', 'revision', 'audio_status', 'updated_at')}, 'preview': row['text'][:200], 'summary': summary, 'tags': tags, 'similarity': similarity, 'status': status, 'favorite_visual_id': row['favorite_visual_id']}
+    return {**{key: row[key] for key in ('id', 'dream_date', 'title', 'mood', 'revision', 'updated_at')}, 'preview': row['text'][:200], 'summary': summary, 'tags': tags, 'similarity': similarity, 'status': status, 'favorite_visual_id': row['favorite_visual_id']}
 
 
 # List cards need these columns; ranked search loads them only for the page, not for every dream.
-JOURNAL_ITEM_COLUMNS = 'd.id,d.dream_date,d.title,d.mood,d.revision,d.audio_status,d.updated_at,d.text,d.favorite_visual_id'
+JOURNAL_ITEM_COLUMNS = 'd.id,d.dream_date,d.title,d.mood,d.revision,d.updated_at,d.text,d.favorite_visual_id'
 
 
 async def rows_for_ids(ids):
@@ -255,13 +255,13 @@ async def save_dream(request):
             # 用户改成了别的标题，就变成 0，以后 organize 不会再改它。新梦是 0，标题为空时 organize 起的标题会把它设成 1。
             generated = int(stored is not None and title == stored['title'] and bool(stored['title_generated']))
             # upsert：没有这条梦就插入；已有就只更新 DO UPDATE SET 列出的字段。
-            # source、audio_status、AI 开关、created_at 不在更新列表里，所以这个路由永远不会改它们。
+            # source、AI 开关、created_at 不在更新列表里，所以这个路由永远不会改它们。
             # WHERE dreams.user_id=excluded.user_id：如果这个 ID 已经属于别的用户（上面的 SELECT 查不到，stored 是 None），
             # 冲突后不做任何更新；接着 owned_dream 找不到自己的梦，raise 404，整个事务回滚。所以猜到别人的梦 ID 也改不了它。
-            await connection.execute('''INSERT INTO dreams(id,user_id,text,revision,dream_date,title,title_generated,mood,source,audio_status,allow_transcription,allow_analysis,allow_discussion,allow_history,allow_patterns,allow_visuals,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            await connection.execute('''INSERT INTO dreams(id,user_id,text,revision,dream_date,title,title_generated,mood,source,allow_transcription,allow_analysis,allow_discussion,allow_history,allow_patterns,allow_visuals,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET text=excluded.text,revision=excluded.revision,dream_date=excluded.dream_date,title=excluded.title,title_generated=excluded.title_generated,mood=excluded.mood,updated_at=excluded.updated_at
-                WHERE dreams.user_id=excluded.user_id''', (dream_id, identity, body.text, revision, body.dream_date, title, generated, mood, source, stored['audio_status'] if stored else 'expected' if source == 'voice' else 'none', *values, stored['created_at'] if stored else timestamp, timestamp))
+                WHERE dreams.user_id=excluded.user_id''', (dream_id, identity, body.text, revision, body.dream_date, title, generated, mood, source, *values, stored['created_at'] if stored else timestamp, timestamp))
             # ⑨ 正文改了：这条梦的摘要、分析都过期（outdated），讨论标成 stale，引用过它的其他分析也过期，
             # 并把它移出 pattern、安排 pattern 刷新（records.dream_text_changed）。
             if text_changed:
@@ -306,7 +306,6 @@ async def save_permissions(request):
         if changes:
             # Column names come solely from PERMISSIONS; the text revision stays, so open editors keep saving.
             await connection.execute(f"UPDATE dreams SET {','.join(f'{column}=?' for column in changes)},updated_at=? WHERE id=? AND user_id=?", (*changes.values(), config.now(), dream_id, identity))
-            # AI integration point: transcript cleanup when allow_transcription turns off joins here with voice capture (wiki 4.3.6).
             if changes.get('allow_visuals') == 0:
                 await connection.execute("UPDATE tasks SET status='canceled',updated_at=? WHERE dream_id=? AND type='generate_image' AND status IN ('waiting','running','failed')", (config.now(), dream_id))
             if changes.get('allow_history') == 0:
@@ -451,8 +450,6 @@ async def delete_dream(request):
         await patterns.dream_removed(connection, dream_id)
         await connection.execute('DELETE FROM dreams WHERE id=? AND user_id=?', (dream_id, identity))
         await patterns.schedule_refresh(connection, identity)
-    for path in (request.app.state.data_dir / 'audio').glob(f'{dream_id}.*'):
-        path.unlink(missing_ok=True)
     return Response(status_code=204)
 
 

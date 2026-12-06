@@ -71,16 +71,11 @@ async def test_delete_cascades_and_removes_only_owned_files(client):
             await connection.execute('INSERT INTO dreams(id,user_id,dream_date,source,created_at,updated_at) VALUES(?,?,?,?,?,?)', (dream_id, identity, day, 'voice', 1, 1))
         await connection.execute("INSERT INTO usage VALUES(?,?,?,?)", (owner, day, 'text', 3))
         await connection.execute("INSERT INTO usage VALUES(?,?,?,?)", ('all', day, 'text', 3))
-        await connection.execute("INSERT INTO tasks(id,user_id,type,request_key,dream_id,run_after,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)", (str(uuid4()), owner, 'transcribe', 'unique', dream, 1, 1, 1))
-    audio = application.state.data_dir / 'audio'
-    (audio / f'{dream}.aac').write_bytes(b'audio')
-    (audio / f'{other_dream}.aac').write_bytes(b'audio')
+        await connection.execute("INSERT INTO tasks(id,user_id,type,request_key,dream_id,run_after,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)", (str(uuid4()), owner, 'organize', 'unique', dream, 1, 1, 1))
     assert (await client.delete('/v1/me', headers=first)).status_code == 204
     for table in ('users', 'dreams', 'tasks', 'outputs', 'sources', 'usage', 'messages', 'tags', 'org_corrections', 'conversations', 'discussion_corrections', 'memories', 'checkins'):
         column = 'id' if table == 'users' else 'user_id'
         assert not await db.rwdb.execute_fetchall(f'SELECT * FROM {table} WHERE {column}=?', (owner,))
-    assert not (audio / f'{dream}.aac').exists()
-    assert (audio / f'{other_dream}.aac').exists()
     assert await db.rwdb.execute_fetchall("SELECT * FROM usage WHERE user_id='all'")
     assert (await client.delete('/v1/me', headers=first)).status_code == 204
     assert (await client.get('/v1/me', headers=second)).status_code == 200

@@ -72,10 +72,10 @@ def index_version():
 
 
 # 【代码评审速查】schedule_processing：看一条梦现在的状态，把它接下来该做的 AI 任务排进 tasks 表（后台 worker 再去领取执行）。
-# 任务链：(transcribe 语音转文字，还没做) → organize 摘要、标签、标题 → analyze 分析 + index_dream 生成向量 → match_patterns 归入 pattern。
+# 任务链：organize 摘要、标签、标题 → analyze 分析 + index_dream 生成向量 → match_patterns 归入 pattern。
 # 调用位置（凡是可能让下一步任务变成可以做的事件，都调用它一次）：
 #   dreams.py：保存梦且正文变了、AI 开关打开或关闭分析、修改标签、organize 完成；
-#   tasks.py：organize / transcribe 因非额度原因失败、服务重启时恢复卡住的任务；
+#   tasks.py：organize 因非额度原因失败、服务重启时恢复卡住的任务；
 #   patterns.py：index_dream / match_patterns 发现描述已经过期、启动时给还没有向量的梦补建（run_after 错开时间）。
 # 步骤：① 读出这条梦 → ② 算 pending / ready / ended 三个状态 → ③ 排 organize，整理结束后再排 analyze
 #      → ④ 整理结束（或者不分析）就排 index_dream → ⑤ 向量已经建好就排 match_patterns。
@@ -99,14 +99,8 @@ async def schedule_processing(connection, dream_id, run_after=None):
     if not rows:
         return
     dream = rows[0]
-    # Organizing waits while recorded audio may still become the text, so a voice dream is organized once (wiki 4.3.6, rule 2).
-    # ② pending：语音梦的录音还可能变成正文，要等转写结束。三个条件同时成立才算 pending：
-    #   录音还在等上传或已上传（expected / uploaded）、用户允许转写、转写任务没有因为额度以外的原因失败。
-    #   转写因额度失败时仍然算 pending，后面全部等着；因为别的原因失败，就不再等，用现有的正文继续。
-    #   这样 organize 只在最终正文确定后跑一次，不会先整理一遍、转写完又整理一遍。
-    pending = dream["audio_status"] in ("expected", "uploaded") and dream["allow_transcription"] and not await connection.execute_fetchall("SELECT 1 FROM tasks WHERE dream_id=? AND type='transcribe' AND status='failed' AND error_code NOT IN ('cap_reached','ceiling_reached')", (dream_id,))
-    # ready：有正文，而且不用再等录音，才能开始处理。
-    ready = bool(dream["text"]) and not pending
+    # ② ready：有正文才能开始处理（语音输入在手机上就变成了正文，服务器不用等录音）。
+    ready = bool(dream["text"])
     # Organization of this revision has ended when its output exists or its task failed for a reason other than a limit.
     # ended：当前 revision 的整理已经结束。UNION ALL 合并两种情况，查到任意一行就算结束：
     #   outputs 表里已经有这个 revision 的 organization 结果；或者这个 revision 的 organize 任务因额度以外的原因失败了。
@@ -139,7 +133,6 @@ async def schedule_processing(connection, dream_id, run_after=None):
         # 这里补的是另一种情况：向量早就建好了，用户后来才打开分析，index_dream 不会再跑，只能在这里排上。
         if dream["allow_patterns"] and dream["allow_analysis"] and await connection.execute_fetchall("SELECT 1 FROM tasks WHERE request_key=? AND status='completed'", (index_key,)):
             await tasks.schedule(connection, "match_patterns", f"match_patterns:{state}", dream["user_id"], dream_id, None, dream["revision"])
-    # AI integration point: rule 1 (transcribe) is added with voice capture (wiki 4.1, rule 6).
 
 
 def utc_day():
@@ -218,11 +211,6 @@ async def put_me(request):
 async def delete_me(request):
     identity = await resolve_user(request)
     async with db.tx() as connection:
-        dreams = await connection.execute_fetchall("SELECT id FROM dreams WHERE user_id=?", (identity,))
         await connection.execute("DELETE FROM usage WHERE user_id=?", (identity,))
         await connection.execute("DELETE FROM users WHERE id=?", (identity,))
-    directory = request.app.state.data_dir
-    for dream in dreams:
-        for path in (directory / "audio").glob(f"{dream['id']}.*"):
-            path.unlink(missing_ok=True)
     return Response(status_code=204)

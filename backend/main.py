@@ -39,7 +39,7 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 @asynccontextmanager
 async def lifespan(app):
     directory = data_directory()
-    for path in (directory, directory / "audio", directory / "media"):
+    for path in (directory, directory / "media"):
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
     app.state.data_dir = directory
     app.state.rwdb = await db.open_database(directory / "dreamlog.db")
@@ -47,10 +47,6 @@ async def lifespan(app):
     worker = None
     try:
         await tasks.restart()
-        uploaded = {r[0] for r in await db.rwdb.execute_fetchall("SELECT id FROM dreams WHERE audio_status='uploaded'")}
-        for path in (directory / "audio").iterdir():
-            if path.is_file() and (path.suffix == ".part" or path.name.split('.')[0] not in uploaded):
-                path.unlink()
         await patterns.backfill()
         providers.client = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=None, write=None, pool=None), http2=True)
         worker = asyncio.create_task(tasks.worker()) if config.START_WORKER else None

@@ -15,10 +15,6 @@ actor LocalStore {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try protectedFolder.setResourceValues(values)
-            let recordings = folder.appending(path: "Recordings")
-            try manager.createDirectory(at: recordings, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
-            var protectedRecordings = recordings
-            try protectedRecordings.setResourceValues(values)
         } catch { return .failure(.filesFailed) }
         guard sqlite3_open(folder.appending(path: "local.sqlite").path, &database) == SQLITE_OK else {
             if let database { sqlite3_close(database) }
@@ -44,8 +40,7 @@ actor LocalStore {
             dream_id TEXT PRIMARY KEY,text TEXT NOT NULL DEFAULT '',title TEXT,mood TEXT,
             dream_date TEXT NOT NULL,source TEXT NOT NULL,permissions TEXT NOT NULL,
             base_revision INTEGER NOT NULL DEFAULT 0,unsent INTEGER NOT NULL DEFAULT 1,
-            conflict INTEGER NOT NULL DEFAULT 0,audio_file TEXT,audio_ms INTEGER,
-            audio_uploaded INTEGER NOT NULL DEFAULT 0,audio_send_started INTEGER NOT NULL DEFAULT 0,
+            conflict INTEGER NOT NULL DEFAULT 0,
             unconfirmed INTEGER NOT NULL DEFAULT 0,sent_text TEXT,updated_at INTEGER NOT NULL
         );
         PRAGMA user_version=2;
@@ -86,15 +81,17 @@ actor LocalStore {
     //  - LocalStore 是 actor：同一时间只有一个调用在用这个数据库连接，两次写入不会交错。调用方因此要 await。
     //  - 每次都重新 prepare，不缓存语句：change() 已经把连续输入合并成少量写入，这点开销可以忽略。
     // 常见修改：草稿加一列时，① open() 里参照 tag_ids 用 ALTER TABLE 加列；② 列名追加到 columns 末尾；
-    //   ③ 在 texts 或 numbers 里加 (19, 值)，编号必须等于它在 columns 里的位置（从 1 开始）；④ drafts() 的 SELECT 也要读出来。
+    //   ③ 在 texts 或 numbers 里加 (15, 值)，编号必须等于它在 columns 里的位置（从 1 开始）；④ drafts() 的 SELECT 也要读出来。
+    // 2026 年 12 月 6 日以前的草稿表还有 audio_file、audio_ms、audio_uploaded、audio_send_started 四列（服务器转写时代的录音状态）；
+    // 它们可以为空或有默认值，所以不读不写就行，不用改旧表。
     func saveDraft(_ draft: Draft) -> Result<Void, StoreError> {
         // ① database 是 open() 成功后才有的连接指针；没打开（比如手机锁着、文件打不开）就不写。
         guard let database else { return .failure(.openFailed) }
         if draft.isEmptyNewText { return deleteDraft(draft.dreamId) }
         // ② SQLite 没有对象类型，AI 开关（Permissions 结构体）先编码成 JSON 字符串再存，读的时候 drafts() 再解码回来。
         guard let permissions = try? JSONEncoder().encode(draft.permissions), let permissionText = String(data: permissions, encoding: .utf8) else { return .failure(.filesFailed) }
-        // ③ 列名只写这一次，下面的 SQL 由它生成；列的顺序就是下面绑定用的编号（dream_id 是 1，tag_ids 是 18）。
-        let columns = ["dream_id", "text", "title", "mood", "dream_date", "source", "permissions", "base_revision", "unsent", "conflict", "audio_file", "audio_ms", "audio_uploaded", "audio_send_started", "unconfirmed", "sent_text", "updated_at", "tag_ids"]
+        // ③ 列名只写这一次，下面的 SQL 由它生成；列的顺序就是下面绑定用的编号（dream_id 是 1，tag_ids 是 14）。
+        let columns = ["dream_id", "text", "title", "mood", "dream_date", "source", "permissions", "base_revision", "unsent", "conflict", "unconfirmed", "sent_text", "updated_at", "tag_ids"]
         // 三段拼接：列名用逗号连起来；VALUES 里放 18 个 ?；DO UPDATE SET 里每列写成 列=excluded.列。
         // excluded 指“这次本来要插入的那一行”，所以冲突时就用新值覆盖旧值。
         // dropFirst() 去掉 dream_id：它是判断冲突的主键，不需要更新自己。
@@ -109,17 +106,16 @@ actor LocalStore {
         // Swift 导入不了这个 C 宏，所以用 unsafeBitCast 把 -1 转成它要求的函数指针类型。
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         // ⑤ 文本列：(编号, 值)。SQLite 的 C API 按类型分成不同的 bind 函数，所以文本和整数分两组。
-        // 可选值（title、mood、audioFile、sentText、tagIds）为 nil 时存成 NULL。
+        // 可选值（title、mood、sentText、tagIds）为 nil 时存成 NULL。
         // mood、source 是枚举，存它们的 rawValue 字符串；tagIds 是字符串数组，和 permissions 一样编码成 JSON 文本。
-        let texts: [(Int32, String?)] = [(1,draft.dreamId),(2,draft.text),(3,draft.title),(4,draft.mood?.rawValue),(5,draft.dreamDate),(6,draft.source.rawValue),(7,permissionText),(11,draft.audioFile),(16,draft.sentText),(18,draft.tagIds.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) })]
+        let texts: [(Int32, String?)] = [(1,draft.dreamId),(2,draft.text),(3,draft.title),(4,draft.mood?.rawValue),(5,draft.dreamDate),(6,draft.source.rawValue),(7,permissionText),(12,draft.sentText),(14,draft.tagIds.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) })]
         for (column, value) in texts {
             // -1 表示字符串长度由 SQLite 自己算（读到结尾的 \0 为止）。
             if let value { sqlite3_bind_text(statement, column, value, -1, transient) }
             else { sqlite3_bind_null(statement, column) }
         }
         // ⑥ 整数列。SQLite 没有布尔类型，Bool 存成 0 / 1；updatedAt 存成从 1970 年起的毫秒数，和后端时间戳的单位一致。
-        // audioMs 可能是 nil（没有录音），用 map 转换，nil 仍然是 nil，存成 NULL。
-        let numbers: [(Int32, Int64?)] = [(8,Int64(draft.baseRevision)),(9,draft.unsent ? 1 : 0),(10,draft.conflict ? 1 : 0),(12,draft.audioMs.map(Int64.init)),(13,draft.audioUploaded ? 1 : 0),(14,draft.audioSendStarted ? 1 : 0),(15,draft.unconfirmed ? 1 : 0),(17,Int64(draft.updatedAt.timeIntervalSince1970 * 1000))]
+        let numbers: [(Int32, Int64?)] = [(8,Int64(draft.baseRevision)),(9,draft.unsent ? 1 : 0),(10,draft.conflict ? 1 : 0),(11,draft.unconfirmed ? 1 : 0),(13,Int64(draft.updatedAt.timeIntervalSince1970 * 1000))]
         for (column, value) in numbers {
             if let value { sqlite3_bind_int64(statement, column, value) }
             else { sqlite3_bind_null(statement, column) }
@@ -132,7 +128,7 @@ actor LocalStore {
     func drafts(_ id: String? = nil) -> Result<[Draft], StoreError> {
         guard let database else { return .failure(.openFailed) }
         var statement: OpaquePointer?
-        let sql = "SELECT dream_id,text,title,mood,dream_date,source,permissions,base_revision,unsent,conflict,audio_file,audio_ms,audio_uploaded,audio_send_started,unconfirmed,sent_text,updated_at,tag_ids FROM drafts" + (id == nil ? "" : " WHERE dream_id=?") + " ORDER BY updated_at DESC,dream_id"
+        let sql = "SELECT dream_id,text,title,mood,dream_date,source,permissions,base_revision,unsent,conflict,unconfirmed,sent_text,updated_at,tag_ids FROM drafts" + (id == nil ? "" : " WHERE dream_id=?") + " ORDER BY updated_at DESC,dream_id"
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else { return .failure(.statementFailed(code: sqlite3_errcode(database))) }
         defer { sqlite3_finalize(statement) }
         if let id { sqlite3_bind_text(statement, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
@@ -148,12 +144,10 @@ actor LocalStore {
             draft.text = content; draft.title = text(2); draft.mood = text(3).map { Mood(rawValue: $0) ?? .unknown }
             draft.source = DreamSource(rawValue: source) ?? .unknown; draft.permissions = decoded
             draft.baseRevision = Int(sqlite3_column_int64(statement, 7)); draft.unsent = sqlite3_column_int(statement, 8) != 0
-            draft.conflict = sqlite3_column_int(statement, 9) != 0; draft.audioFile = text(10)
-            draft.audioMs = sqlite3_column_type(statement, 11) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 11))
-            draft.audioUploaded = sqlite3_column_int(statement, 12) != 0; draft.audioSendStarted = sqlite3_column_int(statement, 13) != 0
-            draft.unconfirmed = sqlite3_column_int(statement, 14) != 0; draft.sentText = text(15)
-            draft.updatedAt = Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 16)) / 1000)
-            if let tags = text(17) {
+            draft.conflict = sqlite3_column_int(statement, 9) != 0
+            draft.unconfirmed = sqlite3_column_int(statement, 10) != 0; draft.sentText = text(11)
+            draft.updatedAt = Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 12)) / 1000)
+            if let tags = text(13) {
                 guard let ids = try? JSONDecoder().decode([String].self, from: Data(tags.utf8)) else { return .failure(.statementFailed(code: SQLITE_CORRUPT)) }
                 draft.tagIds = ids
             }
@@ -165,18 +159,12 @@ actor LocalStore {
     func draft(_ id: String) -> Result<Draft?, StoreError> { drafts(id).map { $0.first { $0.dreamId == id } } }
     func deleteDraft(_ id: String) -> Result<Void, StoreError> {
         guard let database else { return .failure(.openFailed) }
-        let existing = draft(id)
-        guard case let .success(draft) = existing else { return existing.map { _ in () } }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, "DELETE FROM drafts WHERE dream_id=?", -1, &statement, nil) == SQLITE_OK else { return .failure(.statementFailed(code: sqlite3_errcode(database))) }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         let status = sqlite3_step(statement)
-        guard status == SQLITE_DONE else { return .failure(.statementFailed(code: status)) }
-        if let recording = draft?.audioFile {
-            return Result { try FileManager.default.removeItem(at: folder.appending(path: "Recordings").appending(path: recording)) }.mapError { _ in .filesFailed }
-        }
-        return .success(())
+        return status == SQLITE_DONE ? .success(()) : .failure(.statementFailed(code: status))
     }
     func deleteEverything() -> Result<Void, StoreError> {
         if let database {

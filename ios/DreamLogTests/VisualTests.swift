@@ -76,7 +76,6 @@ extension FoundationTests {
         await model.load(app)
         let dream = Data("""
         {"dream": {"id": "\(model.dreamId)", "text": "By the lake.", "revision": 1, "dream_date": "2026-12-02", "title": null, "mood": null, "source": "text",
-          "audio_status": "none", "audio_ms": null, "heard_text": null,
           "permissions": {"transcription": true, "analysis": true, "discussion": true, "history": true, "patterns": true, "visuals": true},
           "tasks": [], "organization": null, "favorite_visual_id": "\(id)",
           "created_at": 0, "updated_at": 0}}

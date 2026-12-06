@@ -15,7 +15,7 @@ The code repository is `ShuttleCode/`, separate from `ShuttleCode.wiki/`. At imp
 3. Implement `ios/DreamLog/{DreamLogApp,RootView,AppModel,Identity,APIClient,LocalStore,Models,PrivacyNotice}.swift`: device-only identity, local storage, shared state, mandatory versioned notice and request gating.
 4. Implement `Settings.swift`: six shared privacy parts, server-authoritative history switch and timezone/reminder/history updates. Automatic alignment sends at most one PUT per launch and preserves the history value returned by GET.
 5. Finish deletion recovery: cancel and await the common URLSession, persist deletion state, delete server records, erase local database/recordings/cache/defaults, remove Keychain identity last, then return to the notice with a new identity. Failed deletion supports retry, phone-only erasure with confirmation, and cancel.
-6. Supply `backend/deploy/` systemd/environment examples and deployment instructions. Run pytest, Swift Testing and a local Granian HTTPS smoke check; report physical-device and remote deployment checks separately.
+6. Run pytest, Swift Testing and a local Granian HTTPS smoke check; report physical-device checks separately. (The systemd/environment examples this step once supplied left with the VM on 6 December 2026.)
 
 Tests live in `backend/tests/` and `ios/DreamLogTests/`. Samples live in `samples/`. Remote deployment follows the wiki path `/home/ubuntu/dreamlog/backend` on Ubuntu, managed by systemd.
 
@@ -31,7 +31,7 @@ Tests live in `backend/tests/` and `ios/DreamLogTests/`. Samples live in `sample
 
 ## Facts still needed
 
-The user selected local-first development: another Mac must be able to clone and run the app/backend. The cloud milestone followed on 13 October 2026: the backend runs on a Google Cloud Ubuntu VM at `https://34.66.84.214`, recorded in docs/ProductionTransition.md. Configuration and future database/App Store differences are recorded separately in docs/ProductionTransition.md. Provider plan/retention terms and project-end date remain unconfirmed: use the wiki's provisional notice wording, then bump noticeVersion when those facts are supplied. Confirm course tutorial contracts before remote deployment. Test only invented journal data until the later privacy/permission and provider checks are complete.
+The user selected local-first development: another Mac must be able to clone and run the app/backend. A Google Cloud VM hosted the backend from 13 October to 6 December 2026; since then every build uses the backend on the developer's Mac. Provider plan/retention terms and project-end date remain unconfirmed: use the wiki's provisional notice wording, then bump noticeVersion when those facts are supplied. Confirm course tutorial contracts before remote deployment. Test only invented journal data until the later privacy/permission and provider checks are complete.
 
 ## Later increments
 

@@ -330,28 +330,6 @@ async def test_adapter_request_and_success(endpoint, caplog):
     assert 'model=test-text-model prompt_tokens=12 completion_tokens=34 finish=stop' in caplog.text and 'secret-key-value' not in caplog.text
 
 
-async def test_adapter_takes_the_service_account_token_from_metadata(endpoint, monkeypatch, caplog):
-    monkeypatch.delenv('VERTEX_ACCESS_TOKEN')
-    monkeypatch.setattr(providers, 'credential', ('', 0.0))
-    async def answer(request):
-        if request.url.host == 'metadata.google.internal':
-            assert request.headers['metadata-flavor'] == 'Google'
-            return httpx.Response(200, json={'access_token': 'metadata-token', 'expires_in': 3599, 'token_type': 'Bearer'})
-        return httpx.Response(200, json=completion(json.dumps({'summary': SUMMARY, 'items': [item('place', 'lake', 'Lake')]})))
-    endpoint.install(answer)
-    await call()
-    await call()
-    assert [request.url.host for request in endpoint.seen] == ['metadata.google.internal', 'aiplatform.googleapis.com', 'aiplatform.googleapis.com']
-    assert endpoint.seen[2].headers['authorization'] == 'Bearer metadata-token'
-    monkeypatch.setattr(providers, 'credential', ('', 0.0))
-    async def missing(request):
-        raise httpx.ConnectError('no metadata server')
-    endpoint.install(missing)
-    with pytest.raises(providers.ProviderError) as raised:
-        await call()
-    assert (raised.value.category, raised.value.temporary) == ('provider_config', True) and 'provider_config token=unavailable' in caplog.text
-
-
 async def test_adapter_mints_local_tokens_with_the_configured_command(endpoint, monkeypatch, tmp_path):
     monkeypatch.delenv('VERTEX_ACCESS_TOKEN')
     monkeypatch.setattr(providers, 'credential', ('', 0.0))

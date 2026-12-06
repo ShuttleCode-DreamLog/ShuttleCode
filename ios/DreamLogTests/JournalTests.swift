@@ -101,7 +101,7 @@ extension FoundationTests {
     }
 
     func journalDream(id: String, text: String = "An invented dream.", title: String? = nil, revision: Int = 1) -> Dream {
-        Dream(id: id, text: text, revision: revision, dreamDate: journalDate(), title: title, mood: nil, source: .text, audioStatus: "none", permissions: Permissions(), tasks: [], createdAt: .now, updatedAt: .now)
+        Dream(id: id, text: text, revision: revision, dreamDate: journalDate(), title: title, mood: nil, source: .text, permissions: Permissions(), tasks: [], createdAt: .now, updatedAt: .now)
     }
     func dreamResponse(_ dream: Dream) throws -> Data {
         let encoder = JSONEncoder()
@@ -152,7 +152,7 @@ extension FoundationTests {
     @Test func journalJoinsDraftAndServerEntryWithoutDuplicates() {
         let model = JournalModel()
         let id = newID()
-        model.items = [JournalItem(id: id, dreamDate: "2026-10-08", revision: 1, audioStatus: "none", preview: "Stored", status: .ready, updatedAt: .now)]
+        model.items = [JournalItem(id: id, dreamDate: "2026-10-08", revision: 1, preview: "Stored", status: .ready, updatedAt: .now)]
         var draft = Draft(dreamId: id, dreamDate: "2026-10-08")
         draft.text = "Kept edit"; draft.baseRevision = 1
         model.drafts = [draft]
@@ -380,12 +380,11 @@ extension FoundationTests {
         var existing = Draft(dreamId: newID(), dreamDate: journalDate()); existing.baseRevision = 1
         var uncertain = Draft(dreamId: newID(), dreamDate: journalDate()); uncertain.unconfirmed = true; uncertain.sentText = "Previously sent."
         var voice = Draft(dreamId: newID(), dreamDate: journalDate()); voice.source = .voice
-        var recording = Draft(dreamId: newID(), dreamDate: journalDate()); recording.audioFile = "pending.aac"
-        for draft in [blank, existing, uncertain, voice, recording] { try await app.store.saveDraft(draft).get() }
-        #expect(try await app.store.drafts().get().count == 4)
+        for draft in [blank, existing, uncertain, voice] { try await app.store.saveDraft(draft).get() }
+        #expect(try await app.store.drafts().get().count == 3)
         let journal = JournalModel()
-        journal.drafts = [blank, existing, uncertain, voice, recording]
-        #expect(Set(journal.rows.map(\.id)) == Set([existing, uncertain, voice, recording].map(\.dreamId)))
+        journal.drafts = [blank, existing, uncertain, voice]
+        #expect(Set(journal.rows.map(\.id)) == Set([existing, uncertain, voice].map(\.dreamId)))
         await closeJournalApp(app)
     }
 }

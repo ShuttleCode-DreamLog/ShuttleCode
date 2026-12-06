@@ -390,7 +390,7 @@ async def repair(task, content, sentences, kept, failed, labels):
 
 
 async def waiting_task(connection, dream):
-    rows = await connection.execute_fetchall("SELECT * FROM tasks WHERE dream_id=? AND status IN ('waiting','running') AND (type='transcribe' OR (type IN ('organize','analyze') AND source_revision=?)) ORDER BY updated_at DESC,created_at DESC,rowid DESC LIMIT 1", (dream['id'], dream['revision'])) if dream['allow_analysis'] else []
+    rows = await connection.execute_fetchall("SELECT * FROM tasks WHERE dream_id=? AND status IN ('waiting','running') AND type IN ('organize','analyze') AND source_revision=? ORDER BY updated_at DESC,created_at DESC,rowid DESC LIMIT 1", (dream['id'], dream['revision'])) if dream['allow_analysis'] else []
     return rows[0] if rows else None
 
 

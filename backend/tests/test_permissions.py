@@ -136,10 +136,10 @@ async def test_wrong_type_size_and_id_are_refused(client):
 async def test_unknown_fields_change_only_switches(client):
     headers = credential()
     dream_id = await created(client, headers)
-    response = await change(client, headers, dream_id, {'analysis': False, 'revision': 99, 'text': 'Replaced', 'id': str(uuid4()), 'audio_status': 'uploaded'})
+    response = await change(client, headers, dream_id, {'analysis': False, 'revision': 99, 'text': 'Replaced', 'id': str(uuid4())})
     dream = response.json()['dream']
     assert response.status_code == 200 and dream['permissions']['analysis'] is False
-    assert (dream['id'], dream['revision'], dream['text'], dream['audio_status']) == (dream_id, 1, 'An invented dream by a blue lake.', 'none')
+    assert (dream['id'], dream['revision'], dream['text']) == (dream_id, 1, 'An invented dream by a blue lake.')
 
 
 @pytest.mark.parametrize('method', ['GET', 'POST', 'DELETE', 'PATCH'])

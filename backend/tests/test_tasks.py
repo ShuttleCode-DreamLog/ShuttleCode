@@ -160,7 +160,7 @@ async def test_permanent_failures_and_obsolete_end_at_once(client, clock, regist
     _, user, dream_id = await journal(client)
     cases = {'organize': (tasks.Failed('provider_refused', False), 'failed', 'provider_refused'),
              'analyze': (providers.ProviderError('provider_rejected', False), 'failed', 'provider_rejected'),
-             'transcribe': (tasks.Obsolete(), 'obsolete', None)}
+             'index_dream': (tasks.Obsolete(), 'obsolete', None)}
     keys = {}
     for task_type, (outcome, _, _) in cases.items():
         registry[task_type] = scripted(outcome)
@@ -441,22 +441,18 @@ async def test_dream_tasks_and_journal_status(client, clock):
     assert await view() == ({'organize': ('failed', 'network')}, 'attention')
     await force(organize, 'failed', error='provider_refused')
     assert await view() == ({'organize': ('failed', 'provider_refused')}, 'ready')
-    transcribe = await queue(user, dream_id, 'transcribe', key=f'transcribe:{dream_id}', revision=None)
-    await force(transcribe, 'failed', error='provider_refused')
-    assert (await view())[1] == 'attention'
-    await force(transcribe, 'completed')
     image = await queue(user, dream_id, 'generate_image', revision=1)
     await force(image, 'failed', error='network')
-    assert await view() == ({'organize': ('failed', 'provider_refused'), 'transcribe': ('completed', None)}, 'ready')
+    assert await view() == ({'organize': ('failed', 'provider_refused')}, 'ready')
     edited = await client.put(f'/v1/dreams/{dream_id}', headers=headers, json={'base_revision': 1, 'text': 'An edited invented dream.', 'dream_date': '2026-10-08'})
-    assert edited.json()['dream']['revision'] == 2 and edited.json()['dream']['tasks'] == [t for t in edited.json()['dream']['tasks'] if t['type'] == 'transcribe']
+    assert edited.json()['dream']['revision'] == 2 and edited.json()['dream']['tasks'] == []
     initial = await queue(user, dream_id, 'analyze', key=f'analyze:{dream_id}:2:initial', revision=2)
     await force(initial, 'completed')
     clock['ms'] += 1000
     refresh = await queue(user, dream_id, 'analyze', key=f'analyze:{dream_id}:2:{uuid4()}', revision=2)
     await force(refresh, 'failed', error='network')
-    assert await view() == ({'transcribe': ('completed', None), 'analyze': ('failed', 'network')}, 'attention')
+    assert await view() == ({'analyze': ('failed', 'network')}, 'attention')
     permissions = await client.put(f'/v1/dreams/{dream_id}/permissions', headers=headers, json={'visuals': False})
-    assert {task['type'] for task in permissions.json()['dream']['tasks']} == {'transcribe', 'analyze'}
+    assert {task['type'] for task in permissions.json()['dream']['tasks']} == {'analyze'}
     other_headers, _, _ = await journal(client)
     assert (await client.get('/v1/dreams', headers=other_headers)).json()['items'][0]['status'] == 'ready'

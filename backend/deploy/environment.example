@@ -1,5 +1,0 @@
-DATA_DIR=/home/ubuntu/dreamlog-data
-VERTEX_PROJECT=replace-with-project-id
-TLS_CERT=/home/ubuntu/dreamlog.crt
-TLS_KEY=/home/ubuntu/dreamlog.key
-PORT=443

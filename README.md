@@ -12,7 +12,6 @@ Journal and Notes support creation, reading, editing and deletion. Journal saves
 - [Privacy acknowledgment and acceptance](docs/PrivacyAcceptance.md)
 - [Text journal usage and implementation](docs/TextJournal.md)
 - [Task scope, decisions and roadmap](docs/Foundation.md)
-- [Cloud/database/App Store transition](docs/ProductionTransition.md)
 - [Verification record](docs/Verification.md)
 - [Coding instructions](CLAUDE.md)
 

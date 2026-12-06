@@ -71,7 +71,7 @@ async def release(connection, timestamp):
 async def restart():
     async with db.tx() as connection:
         timestamp = config.now()
-        stuck = await connection.execute_fetchall("SELECT dream_id FROM tasks WHERE status='running' AND attempts>=? AND type IN ('transcribe','organize') AND dream_id IS NOT NULL", (config.MAX_ATTEMPTS,))
+        stuck = await connection.execute_fetchall("SELECT dream_id FROM tasks WHERE status='running' AND attempts>=? AND type='organize' AND dream_id IS NOT NULL", (config.MAX_ATTEMPTS,))
         await release(connection, timestamp)
         for row in stuck:
             await records.schedule_processing(connection, row["dream_id"])
@@ -104,8 +104,8 @@ async def settle(task, outcome):
                 await connection.execute("UPDATE tasks SET status='waiting',error_code=?,run_after=?,updated_at=? WHERE id=? AND status='running'", (code, timestamp + delays[task["attempts"] - 1] * 1000, timestamp, task["id"]))
             case Failed(code, _):
                 cursor = await connection.execute("UPDATE tasks SET status='failed',error_code=?,updated_at=? WHERE id=? AND status='running'", (code, timestamp, task["id"]))
-                # A failed transcript or summary must not hold back what can proceed without it; a reached limit holds everything back (wiki 4.3.3).
-                if cursor.rowcount and task["type"] in ("transcribe", "organize") and code not in ("cap_reached", "ceiling_reached") and task["dream_id"]:
+                # A failed summary must not hold back what can proceed without it; a reached limit holds everything back (wiki 4.3.3).
+                if cursor.rowcount and task["type"] == "organize" and code not in ("cap_reached", "ceiling_reached") and task["dream_id"]:
                     await records.schedule_processing(connection, task["dream_id"])
             case RunAgain(seconds):
                 await connection.execute("UPDATE tasks SET status='waiting',attempts=0,error_code=NULL,run_after=?,updated_at=? WHERE id=? AND status='running'", (timestamp + int(seconds * 1000), timestamp, task["id"]))
@@ -205,7 +205,7 @@ async def task_changes(request):
 
 
 async def dream_tasks(identity, dream_id, revision):
-    rows = await db.rwdb.execute_fetchall("SELECT * FROM tasks WHERE user_id=? AND dream_id=? AND type NOT IN ('generate_image','generate_video') AND (type='transcribe' OR source_revision=?) ORDER BY updated_at,created_at,rowid", (identity, dream_id, revision))
+    rows = await db.rwdb.execute_fetchall("SELECT * FROM tasks WHERE user_id=? AND dream_id=? AND type NOT IN ('generate_image','generate_video') AND source_revision=? ORDER BY updated_at,created_at,rowid", (identity, dream_id, revision))
     return list({row["type"]: task_value(row) for row in rows}.values())
 
 
@@ -217,6 +217,6 @@ def item_status(rows):
 
 async def journal_statuses(identity, dreams):
     revisions = {row["id"]: row["revision"] for row in dreams}
-    rows = await db.rwdb.execute_fetchall(f"SELECT dream_id,type,status,error_code,source_revision FROM tasks WHERE user_id=? AND type IN ('transcribe','organize','analyze') AND dream_id IN ({','.join('?' * len(revisions))}) ORDER BY updated_at,created_at,rowid", (identity, *revisions)) if revisions else []
-    newest = {(row["dream_id"], row["type"]): row for row in rows if row["type"] == "transcribe" or row["source_revision"] == revisions[row["dream_id"]]}
+    rows = await db.rwdb.execute_fetchall(f"SELECT dream_id,type,status,error_code,source_revision FROM tasks WHERE user_id=? AND type IN ('organize','analyze') AND dream_id IN ({','.join('?' * len(revisions))}) ORDER BY updated_at,created_at,rowid", (identity, *revisions)) if revisions else []
+    newest = {(row["dream_id"], row["type"]): row for row in rows if row["source_revision"] == revisions[row["dream_id"]]}
     return {dream_id: item_status([row for (owner, _), row in newest.items() if owner == dream_id]) for dream_id in revisions}

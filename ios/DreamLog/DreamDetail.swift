@@ -350,7 +350,7 @@ struct DreamDetailView: View {
         let organize = dream.tasks.first { $0.type == .organize }
         return Group {
             if let task, task.inProgress {
-                Label(task.type == .organize ? "Preparing the summary and tags first…" : task.type == .transcribe ? "Preparing the transcript first…" : "Preparing the analysis…", systemImage: "hourglass")
+                Label(task.type == .organize ? "Preparing the summary and tags first…" : "Preparing the analysis…", systemImage: "hourglass")
                     .font(.callout)
             } else if let task, task.status == .failed {
                 Text(failureText(task)).font(.callout)
