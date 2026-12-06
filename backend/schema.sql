@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS dreams (
     allow_history INTEGER NOT NULL DEFAULT 1 CHECK(allow_history IN (0,1)),
     allow_patterns INTEGER NOT NULL DEFAULT 1 CHECK(allow_patterns IN (0,1)),
     allow_visuals INTEGER NOT NULL DEFAULT 1 CHECK(allow_visuals IN (0,1)),
+    favorite_visual_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -115,6 +116,8 @@ CREATE TABLE IF NOT EXISTS messages (
     model TEXT,
     instruction_version TEXT,
     created_at INTEGER NOT NULL,
+    -- Version 13: the life fact the AI wrote from this user message for the Save to Life notes card.
+    fact TEXT,
     CHECK((dream_id IS NOT NULL)+(checkin_id IS NOT NULL)=1)
 );
 
@@ -145,6 +148,15 @@ CREATE TABLE IF NOT EXISTS conversations (
     goal TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
+);
+
+-- Version 13: life notes the user attached to a dream's discussion; each turn sends them as memory sources.
+CREATE TABLE IF NOT EXISTS conversation_memories (
+    dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
+    memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(dream_id, memory_id)
 );
 
 CREATE TABLE IF NOT EXISTS discussion_corrections (
@@ -402,3 +414,17 @@ UNION ALL
 SELECT e.dream_id,e.user_id,l.tag_id,e.category,e.position
 FROM imported_tag_links l JOIN effective_tags e ON e.tag_id=l.source_id
 WHERE l.tag_id IS NOT NULL AND l.selected=1 AND e.output_status='current';
+
+CREATE TABLE IF NOT EXISTS dream_visuals (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    dream_id TEXT NOT NULL REFERENCES dreams(id) ON DELETE CASCADE,
+    scene TEXT NOT NULL,
+    source_revision INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    location TEXT NOT NULL,
+    content BLOB,
+    content_type TEXT CHECK(content_type IN ('image/png','image/jpeg')),
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dream_visuals_owner ON dream_visuals(user_id,dream_id,created_at);

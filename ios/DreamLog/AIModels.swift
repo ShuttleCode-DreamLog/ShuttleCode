@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum SectionKind: String, Codable, Sendable {
-    case dreamReplay = "dream_replay", emotionalUndercurrent = "emotional_undercurrent", symbols, wakingLife = "waking_life", unknown
+    case dreamReplay = "dream_replay", emotionalUndercurrent = "emotional_undercurrent", symbols, wakingLife = "waking_life", relatedDreams = "related_dreams", unknown
     init(from decoder: any Decoder) throws { self = SectionKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
     var heading: String {
         switch self {
@@ -9,6 +9,7 @@ nonisolated enum SectionKind: String, Codable, Sendable {
         case .emotionalUndercurrent: "Emotional Undercurrent"
         case .symbols: "Symbols"
         case .wakingLife: "Waking Life"
+        case .relatedDreams: "Related Dreams"
         case .unknown: "Reflection"
         }
     }
@@ -37,7 +38,7 @@ nonisolated struct ContextEntry: Codable, Sendable, Identifiable {
         let date = sourceDate.map { " · \(displayDate($0))" } ?? ""
         return switch (kind, label) {
         case (.dream, "DREAM"): "This dream"
-        case (.dream, _): "Dream\(date)"
+        case (.dream, _): "\(title ?? "Dream")\(date)"
         case (.output, "ANALYSIS"): "This dream's analysis"
         case (.output, _): "This dream's summary and tags"
         // A note is named by its title so untitled and undated notes are the only ones left as "Life note" (Re-Design list, 6 November 2026).
@@ -62,6 +63,18 @@ nonisolated struct Analysis: Codable, Sendable {
     var model: String
     var instructionVersion: String
     var createdAt: Date
+    func visibleSections(useHistory: Bool) -> [AnalysisSection] {
+        sections.filter { section in
+            let history = section.citations.filter { $0.hasPrefix("D") && Int($0.dropFirst()) != nil }
+            return history.isEmpty ? section.kind != .relatedDreams : useHistory && history.allSatisfy { label in
+                context.contains { $0.label == label && $0.kind == .dream && $0.available }
+            }
+        }
+    }
+    func referencedDreams(useHistory: Bool) -> [ContextEntry] {
+        let labels = Set(visibleSections(useHistory: useHistory).flatMap(\.citations))
+        return context.filter { $0.kind == .dream && $0.label != "DREAM" && $0.available && labels.contains($0.label) }
+    }
     func text(of section: AnalysisSection) -> String {
         context.reduce(section.text) { text, entry in text.replacingOccurrences(of: "[\(entry.label)]", with: entry.name) }
     }
@@ -166,6 +179,9 @@ func failureText(_ code: String?, _ type: TaskType) -> String {
     case ("cap_reached", _): "Today's limit for this kind of generation is used up. It resets at \(limitReset())."
     case ("ceiling_reached", _): "DreamLog has reached today's limit for everyone. It resets at \(limitReset())."
     case ("rate_limited", _): "The AI service is busy. Try again later."
+    case ("provider_config", .generateImage): "Image generation is not configured on the server. Try again after the team fixes it."
+    case ("provider_refused", .generateImage): "The AI service could not generate this scene. Try a different scene."
+    case ("generation_uncertain", .generateImage): "Generation was interrupted. Its result is unknown."
     case ("provider_config", _): "The AI service is not set up correctly on the DreamLog server at the moment. This has nothing to do with your dream, and the team has to put it right. The work is tried again when the server next starts."
     case ("provider_refused", .organize): "The AI service did not accept this dream for a summary and tags. The dream is saved unchanged and can be read and edited."
     case ("provider_refused", .analyze): "The AI service did not accept this dream for an analysis. The dream is saved unchanged."
@@ -198,6 +214,8 @@ nonisolated struct Message: Codable, Sendable, Identifiable {
     var state: MessageState
     var replyTo: String?
     var offer: Offer?
+    // The life fact the AI wrote from this user message for the Save to Life notes card, once asked for.
+    var fact: String?
     var context: [ContextEntry]
     var createdAt: Date
 }
@@ -217,9 +235,20 @@ nonisolated struct Conversation: Codable, Sendable {
     var messages: [Message]
     var corrections: [Correction]
     var analysisWithheld: Bool
+    var memories: [AttachedNote]
+}
+
+// A life note the user attached to the discussion; every turn sends it while its AI use is on.
+nonisolated struct AttachedNote: Codable, Sendable, Identifiable {
+    var id: String
+    var title: String?
+    var text: String
+    var allowAnalysis: Bool
+    var label: String { title?.isEmpty == false ? title! : text.count > 30 ? "\(text.prefix(30))…" : text.isEmpty ? "Photo note" : text }
 }
 
 nonisolated struct ConversationResponse: Decodable { var conversation: Conversation }
+nonisolated struct FactResponse: Decodable { var fact: String }
 nonisolated struct TurnRequest: Encodable { var messageId: String; var text: String }
 nonisolated struct TurnStart: Decodable { var contextRestarted: Bool }
 nonisolated struct TurnDelta: Decodable { var text: String }

@@ -92,9 +92,9 @@ let correctionLine = "A correction marks the analysis as outdated and starts the
 
 // The dream page's sections a user can reorder (Re-Design list, AI use); the date row stays first and AI use stays last.
 nonisolated enum DreamSection: String, CaseIterable, Identifiable {
-    case tags, originalText, summary, analysis
+    case tags, originalText, summary, analysis, visuals
     var id: String { rawValue }
-    var title: String { switch self { case .tags: "Tags"; case .originalText: "Original text"; case .summary: "Summary"; case .analysis: "Analysis" } }
+    var title: String { switch self { case .tags: "Tags"; case .originalText: "Original text"; case .summary: "Summary"; case .analysis: "Analysis"; case .visuals: "Visuals" } }
 }
 let dreamSectionOrderKey = "dreamSectionOrder"
 // A stored order drops names it does not know and appends sections it lacks, so adding a section later keeps a user's order.
@@ -116,7 +116,8 @@ struct DreamDetailView: View {
     @State private var showingSources = false
     @State private var pickingNote = false
     @State private var arranging = false
-    @State private var collapsed: Set<String> = []
+    // Only Summary opens with the page (Re-Design list, 3 December 2026); folding is not kept between visits.
+    @State private var collapsed = Set(DreamSection.allCases.filter { $0 != .summary }.map(\.rawValue)).union(["aiUse"])
     @AppStorage(dreamSectionOrderKey) private var sectionOrder = ""
     @State private var confirmingDelete = false
     @State private var confirmingKeepOut = false
@@ -278,6 +279,7 @@ struct DreamDetailView: View {
             Text(dream.text).font(.callout).textSelection(.enabled)
             if let mood = dream.mood { Hint("Mood · \(mood.rawValue.capitalized)") }
         case .summary: organizationBlock(dream)
+        case .visuals: VisualsView(dream: dream)
         case .analysis:
             analysisBlock(dream)
             // The discussion entry stays with the analysis it continues (wiki 4.6.6).
@@ -357,13 +359,20 @@ struct DreamDetailView: View {
             if let value = analysis.analysis {
                 if task?.inProgress == true || value.status != .current { Hint("Outdated") }
                 if value.sections.isEmpty { Hint("Its sources were deleted or excluded") }
-                ForEach(Array(value.sections.enumerated()), id: \.offset) { _, section in
+                ForEach(Array(value.visibleSections(useHistory: app.me?.useHistory == true).enumerated()), id: \.offset) { _, section in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(section.kind.heading).font(.callout.weight(.semibold))
                         // Symbols arrive as "- **Name:** …" lines; inline markdown renders the bold and keeps the line breaks.
                         Text((try? AttributedString(markdown: value.text(of: section), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value.text(of: section))).font(.callout)
                         Hint("Sources: \(value.sources(of: section).joined(separator: ", "))")
                     }.padding(.top, 4)
+                }
+                let references = value.referencedDreams(useHistory: app.me?.useHistory == true)
+                if !references.isEmpty {
+                    Text("Referenced dreams").font(.callout.weight(.semibold)).padding(.top, 8)
+                    ForEach(references) { entry in
+                        NavigationLink(value: Route.dream(entry.sourceId)) { Text(entry.name) }.buttonStyle(.quiet)
+                    }
                 }
                 if value.withheld > 0 { Hint("\(value.withheld) part(s) left out") }
             } else if !dream.permissions.analysis {

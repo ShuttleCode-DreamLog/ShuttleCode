@@ -90,6 +90,7 @@ actor LocalStore {
     func saveDraft(_ draft: Draft) -> Result<Void, StoreError> {
         // ① database 是 open() 成功后才有的连接指针；没打开（比如手机锁着、文件打不开）就不写。
         guard let database else { return .failure(.openFailed) }
+        if draft.isEmptyNewText { return deleteDraft(draft.dreamId) }
         // ② SQLite 没有对象类型，AI 开关（Permissions 结构体）先编码成 JSON 字符串再存，读的时候 drafts() 再解码回来。
         guard let permissions = try? JSONEncoder().encode(draft.permissions), let permissionText = String(data: permissions, encoding: .utf8) else { return .failure(.filesFailed) }
         // ③ 列名只写这一次，下面的 SQL 由它生成；列的顺序就是下面绑定用的编号（dream_id 是 1，tag_ids 是 18）。

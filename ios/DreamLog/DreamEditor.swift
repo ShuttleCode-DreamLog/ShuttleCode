@@ -2,7 +2,7 @@ import SwiftUI
 
 // The prototype's capture screen: the title and text boxes, then date and mood; Save dream saves and closes. Title and text are edited
 // together, as on a life note; a title left empty is named by the AI with the summary and tags, and a title of the user's own is
-// never replaced. Voice capture is left out until the backend has it.
+// never replaced. The microphone below the text box speaks into it on the phone (`Dictation`); the dream stays a text dream.
 struct DreamEditorView: View {
     //@Environment(AppModel.self)：按类型从环境里取共享的 AppModel。
     @Environment(AppModel.self) private var app
@@ -18,6 +18,8 @@ struct DreamEditorView: View {
     @State private var confirmingDelete = false
     @State private var confirmingDiscard = false
     @State private var confirmingClose = false
+    @State private var dictation = Dictation()
+    @FocusState private var textFocused: Bool
     let newEntry: Bool
     let presented: Bool
 
@@ -82,7 +84,7 @@ struct DreamEditorView: View {
         // 删除：不可恢复的操作必须先确认（验收标准 “confirm deletion of an individual entry”）。
         // 删除成功（model.deleted）才关闭页面；失败就留在页面上显示错误，输入不会丢。
         .confirmationDialog("Delete this journal entry and any draft on this phone? This cannot be undone.", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete entry", role: .destructive) { Task { await model.delete(app); if model.deleted { dismiss() } } }
+            Button("Delete entry", role: .destructive) { Task { await dictation.cancel(); await model.delete(app); if model.deleted { dismiss() } } }
         }
         // Revert changes：出现冲突时，用户选择 “Use the stored text”（采用服务器版本）就会弹出这个对话框。
         // 这会丢掉本地改动，所以要先确认。
@@ -112,11 +114,13 @@ struct DreamEditorView: View {
         // 这里必须用 Task { }：onDisappear 的闭包是同步函数，而且页面已经消失，.task 会被取消，
         // 只有不绑定页面的 Task 能把保存做完。
         // 对应需求：“commit by default on leaving/backgrounding”。
-        .onDisappear { Task { await model.close(app); app.editing.remove(model.id) } }
+        .onDisappear { Task { await dictation.finish(); app.recording = false; await model.close(app); app.editing.remove(model.id) } }
         // App 进入后台或 inactive（锁屏、切到别的 App、下拉通知中心）时也调用 close() 提交，
         // 因为 App 之后可能被系统杀掉。打字时 DreamModel.change() 已经把草稿实时写进 SQLite，
         // 所以即使这次提交失败，草稿也还在本地，下次加载日记时会重发。
-        .onChange(of: scenePhase) { _, phase in if phase != .active { Task { await model.close(app) } } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { Task { await dictation.finish(); await model.close(app) } } }
+        // Delete my journal waits while the microphone is open (AppModel.isBusy).
+        .onChange(of: dictation.phase) { _, phase in app.recording = phase != .idle }
     }
 
     // 【title】页眉标题：用户写了标题就显示标题，否则新建的梦显示 “New dream”，已有的梦显示 “Dream”。
@@ -131,7 +135,7 @@ struct DreamEditorView: View {
             Header(title) {
                 // 编辑状态的 ‹：离开时也提交（close() 会保存未发送的改动）。保存成功才 dismiss()，
                 // 失败（冲突、超长）就留在页面上显示错误，输入不丢。
-                BackButton { Task { if await model.close(app) { dismiss() } } }
+                BackButton { Task { await dictation.finish(); if await model.close(app) { dismiss() } } }
             } trailing: {
                 // 右侧：请求进行中显示转圈；否则显示删除按钮（垃圾桶），点了先弹出删除确认（confirmingDelete）。
                 // 无障碍标签按情况区分：草稿从没发到服务器时读作 “Discard draft”，否则读作 “Delete journal entry”。
@@ -193,6 +197,8 @@ struct DreamEditorView: View {
         TextEditor(text: Binding(get: { model.draft?.text ?? "" }, set: { value in model.change(app) { $0.text = value } }))
             .font(.callout).scrollContentBackground(.hidden)
             .frame(minHeight: 240).fixedSize(horizontal: false, vertical: true)
+            .focused($textFocused)
+            .disabled(dictation.phase != .idle)
             .accessibilityLabel("Journal text")
             .accessibilityIdentifier("journalText")
             .overlay(alignment: .topLeading) {
@@ -205,6 +211,7 @@ struct DreamEditorView: View {
         // 用 unicodeScalars.count 而不是 count：后端用 Python 的 len() 计数，按 Unicode 码点算；
         // Swift 的 count 按“用户看到的字符”算，一个组合 emoji 只算 1。两边算法不一样，客户端判断没超的文本可能被服务器拒绝。
         Hint("\(draft.text.unicodeScalars.count) / \(app.limits.maxDreamChars) characters")
+        voiceInput(draft)
         // 日期：草稿里存的是 "yyyy-MM-dd" 字符串，表示“做梦的那一天”，不受时区影响；
         // DatePicker 需要 Date，所以 Binding 里用 journalDay / journalDate 两个函数互相转换。
         LabeledRow("Date") {
@@ -259,23 +266,67 @@ struct DreamEditorView: View {
         // Save dream 在没有可保存的内容时禁用（见 saveable）。accessibilityIdentifier 供 UI 测试点击。
         Rectangle().fill(Color.line).frame(height: 1).padding(.top, 8)
         HStack(spacing: 10) {
-            Button("Cancel") { cancel(draft) }.buttonStyle(.secondary).accessibilityIdentifier("cancelJournal")
+            Button("Cancel") { cancel() }.buttonStyle(.secondary).accessibilityIdentifier("cancelJournal")
             Button("Save dream") { saveAndClose() }.buttonStyle(.primary).disabled(!saveable(draft)).accessibilityIdentifier("saveDream")
         }.padding(.top, 8)
     }
-    // A new dream with no text is only dropped on the way out, so it counts as nothing to save, as close() treats it.
+    // A new text dream stays in memory until it has content; leaving an empty composer saves nothing.
     // 【saveable】有没有可保存的东西。满足任意一条就算有：
     // 服务器上已经有这条梦（baseRevision != 0）、有一次没确认的保存、或者正文不是空白。
     // 新建的梦正文为空，就算“没东西可存”：Save dream 按钮禁用，关闭时 close() 直接删掉这份空草稿。
     private func saveable(_ draft: Draft) -> Bool {
         draft.baseRevision != 0 || draft.unconfirmed || !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    // 【cancel】Cancel 按钮：有未发送的改动，并且有东西可存时，弹出 “Save and close / Discard / Keep editing” 让用户选；
+    // The prototype's record dock: the microphone in the middle; while listening Confirm above it, Cancel and Keyboard beside it.
+    @ViewBuilder private func voiceInput(_ draft: Draft) -> some View {
+        let listening = dictation.phase == .listening
+        VStack(spacing: 6) {
+            dockAction("Confirm", systemImage: "checkmark", shown: listening) { Task { await dictation.finish() } }
+            HStack {
+                dockAction("Cancel", systemImage: "xmark", shown: listening) { Task { await dictation.cancel() } }
+                Spacer()
+                Button {
+                    Task {
+                        if listening { await dictation.finish() } else {
+                            textFocused = false
+                            await dictation.start(after: model.draft?.text ?? "") { text in model.change(app) { $0.text = text } }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "mic").font(.system(size: 30)).foregroundStyle(listening ? .white : Color.ink)
+                        .frame(width: 84, height: 84)
+                        .background(listening ? Color.danger : Color.soft, in: Circle())
+                        .overlay(Circle().strokeBorder(listening ? Color.danger : Color.bubble))
+                }
+                .buttonStyle(.plain)
+                .disabled(dictation.phase == .preparing || draft.conflict)
+                .accessibilityLabel(listening ? "Stop voice input" : "Start voice input")
+                .accessibilityIdentifier("voiceInput")
+                Spacer()
+                dockAction("Keyboard", systemImage: "keyboard", shown: listening) { Task { await dictation.finish(); textFocused = true } }
+            }
+            Hint(dictation.phase == .listening ? "Listening…" : dictation.phase == .preparing ? "Preparing voice input…" : "Tap to speak")
+            if let error = dictation.error { Text(error).font(.caption).foregroundStyle(Color.danger) }
+        }
+        .frame(maxWidth: 340).frame(maxWidth: .infinity)
+    }
+    private func dockAction(_ title: String, systemImage: String, shown: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) { Image(systemName: systemImage).font(.system(size: 22)); Text(title).font(.caption2) }.frame(width: 70, height: 60)
+        }
+        .buttonStyle(.plain).foregroundStyle(Color.sage)
+        .opacity(shown ? 1 : 0).disabled(!shown).accessibilityHidden(!shown)
+    }
+    // 【cancel】Cancel 按钮：先结束语音输入；有未发送的改动，并且有东西可存时，弹出 “Save and close / Discard / Keep editing” 让用户选；
     // 否则没什么可丢的，直接关闭。不默默丢弃用户的输入，也不在没有改动时多问一句。
-    private func cancel(_ draft: Draft) {
-        if draft.unsent && saveable(draft) { confirmingClose = true } else { Task { if await model.close(app) { dismiss() } } }
+    private func cancel() {
+        Task {
+            await dictation.finish()
+            guard let draft = model.draft else { return }
+            if draft.unsent && saveable(draft) { confirmingClose = true } else if await model.close(app) { dismiss() }
+        }
     }
     // 【saveAndClose】Save dream 按钮和 “Save and close”：close() 保存未发送的改动，成功（返回 true）才关闭页面；
     // 失败时留在页面上，错误由 ErrorCard 显示，输入保留。这里用 Task { }，因为按钮动作是同步函数。
-    private func saveAndClose() { Task { if await model.close(app) { dismiss() } } }
+    private func saveAndClose() { Task { await dictation.finish(); if await model.close(app) { dismiss() } } }
 }

@@ -12,6 +12,9 @@ final class DiscussionModel {
     var error: String?
     var isRestarting = false
     var answeredOffers: Set<String> = []
+    // Facts the AI wrote during this visit, and messages whose fact could not be written, which fall back to the message text.
+    var facts: [String: String] = [:]
+    var factFailed: Set<String> = []
     private var epoch: Int?
     private var changes = 0
     private var turn: Task<Void, Never>?
@@ -77,7 +80,7 @@ final class DiscussionModel {
         for message in [value.userMessage, value.message] {
             if let index = messages.firstIndex(where: { $0.id == message.id }) { messages[index] = message } else { messages.append(message) }
         }
-        conversation = Conversation(dreamId: dreamId, goal: conversation?.goal, messages: messages, corrections: conversation?.corrections ?? [], analysisWithheld: conversation?.analysisWithheld ?? false)
+        conversation = Conversation(dreamId: dreamId, goal: conversation?.goal, messages: messages, corrections: conversation?.corrections ?? [], analysisWithheld: conversation?.analysisWithheld ?? false, memories: conversation?.memories ?? [])
         streamingText = ""
     }
     func restart(_ app: AppModel) async {
@@ -92,11 +95,36 @@ final class DiscussionModel {
         case let .failure(failure): error = failure.message
         }
     }
+    // Attaching affects the next turn; detaching a note a reply was given returns the discussion with its messages stale.
+    func attach(_ app: AppModel, memoryID: String, detaching: Bool = false) async {
+        guard !isRestarting, let client = app.client else { return }
+        if epoch == nil { epoch = app.journalEpoch }
+        changes += 1
+        let result = detaching ? await client.detachNote(dreamId, memoryID: memoryID) : await client.attachNote(dreamId, memoryID: memoryID)
+        guard current(app) else { return }
+        switch result {
+        case let .success(value):
+            // A reply still streaming keeps its place; the returned messages cannot contain it yet.
+            conversation = turnInProgress ? Conversation(dreamId: value.dreamId, goal: value.goal, messages: conversation?.messages ?? value.messages, corrections: value.corrections, analysisWithheld: value.analysisWithheld, memories: value.memories) : value
+            error = nil
+        case let .failure(failure): error = failure.message
+        }
+    }
     // The newest reply in use points at one action on the message it answers, until that hint is taken or dismissed (discussion logic 6).
     var offer: (messageId: String, offer: Offer, replyId: String)? {
         guard let reply = conversation?.messages.last(where: { $0.role == .assistant }), reply.state == .ok, let offer = reply.offer, offer != .unknown,
               let messageId = reply.replyTo, !answeredOffers.contains(reply.id) else { return nil }
         return (messageId, offer, reply.id)
+    }
+    func writeFact(_ app: AppModel, messageID: String) async {
+        guard facts[messageID] == nil, !factFailed.contains(messageID), let client = app.client else { return }
+        let result = await client.writeFact(dreamId, messageID: messageID)
+        guard current(app) else { return }
+        switch result {
+        case let .success(fact): facts[messageID] = fact
+        // A card that left the screen cancels its request; it asks again when it returns rather than falling back for good.
+        case let .failure(failure): if !Task.isCancelled, failure != .interrupted { factFailed.insert(messageID) }
+        }
     }
     func answerOffer(_ app: AppModel, replyId: String) {
         app.answerOffer(replyId)
@@ -118,6 +146,7 @@ struct DiscussionView: View {
     @State private var message = ""
     @State private var confirmingRestart = false
     @State private var handoff: Handoff?
+    @State private var choosingNote = false
     @State private var dreamTitle: String
     let dreamId: String
 
@@ -136,6 +165,7 @@ struct DiscussionView: View {
                     if model.conversation?.messages.contains(where: { $0.state == .stale }) == true { Hint("Dimmed messages are no longer sent to the AI.") }
                     ChatBubble(text: "What would you like to explore about this dream?", user: false)
                     ForEach(model.conversation?.messages ?? []) { row($0) }
+                    offerCard
                     if let pending = model.pending, model.conversation?.messages.contains(where: { $0.id == pending.messageId }) != true {
                         ChatBubble(text: pending.text, user: true)
                     }
@@ -150,6 +180,8 @@ struct DiscussionView: View {
             }
             .onChange(of: model.streamingText) { reader.scrollTo("end", anchor: .bottom) }
             .onChange(of: model.conversation?.messages.count) { reader.scrollTo("end", anchor: .bottom) }
+            // The fact card grows when its sentence arrives, after the reply that brought it has already scrolled into view.
+            .onChange(of: model.facts.count + model.factFailed.count) { reader.scrollTo("end", anchor: .bottom) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .dreamPage()
@@ -164,6 +196,9 @@ struct DiscussionView: View {
         .confirmationDialog("Earlier messages stay on this screen and are no longer sent to the AI service.", isPresented: $confirmingRestart, titleVisibility: .visible) {
             Button("Start afresh") { Task { await model.restart(app) } }
         }
+        .sheet(isPresented: $choosingNote) {
+            NotePicker(attached: Set(model.conversation?.memories.map(\.id) ?? [])) { id in Task { await model.attach(app, memoryID: id) } }
+        }
         .sheet(item: $handoff, onDismiss: { app.refreshes += 1 }) { handoff in
             NavigationStack {
                 if handoff.toDream { DreamEditorView(id: dreamId, presented: true, appending: handoff.text) }
@@ -175,8 +210,7 @@ struct DiscussionView: View {
     @ViewBuilder private func row(_ message: Message) -> some View {
         VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 4) {
             ChatBubble(text: message.text, user: message.role == .user).opacity(message.state == .stale ? 0.55 : 1)
-            if message.role == .user { actions(message) }
-            else if !message.context.isEmpty {
+            if message.role != .user, !message.context.isEmpty {
                 DisclosureGroup("Sources") {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(message.context) { entry in Hint(entry.available ? entry.name : "\(entry.name) · changed since") }
@@ -187,24 +221,32 @@ struct DiscussionView: View {
     }
 
     // Both actions on every message the user wrote (wiki 4.6.6, rule 2); the model's offer only points at one of them.
-    @ViewBuilder private func actions(_ message: Message) -> some View {
-        let offered = model.offer.flatMap { $0.messageId == message.id ? $0 : nil }
-        HStack(spacing: 14) {
-            Button("Remember in profile") { take(message, toDream: false, offered: offered) }
-                .buttonStyle(.quiet).fontWeight(offered?.offer == .rememberInProfile ? .semibold : .regular)
-            Button("Add to dream") { take(message, toDream: true, offered: offered) }
-                .buttonStyle(.quiet).fontWeight(offered?.offer == .addToDream ? .semibold : .regular)
-        }.font(.caption)
-        if let offered {
-            HStack(spacing: 10) {
-                Hint(offered.offer == .rememberInProfile ? "This sounds like something from your life. Keep it as a life note?" : "This sounds like a detail of the dream. Add it to the dream?")
-                Button("Not now") { model.answerOffer(app, replyId: offered.replyId) }.buttonStyle(.quiet).font(.caption)
+    // The prototype's "A fact from this discussion" card under the newest reply; it waits while a turn is under way, and a
+    // message no longer sent to the AI is not offered. As in the prototype it has no Not now: the next reply replaces it.
+    @ViewBuilder private var offerCard: some View {
+        if model.pending == nil, model.streamingText.isEmpty, let offered = model.offer,
+           let message = model.conversation?.messages.first(where: { $0.id == offered.messageId && $0.state == .ok }) {
+            let toLife = offered.offer == .rememberInProfile
+            // A dream detail keeps the user's words; a life fact is the AI's sentence, or the message itself if it could not be written.
+            let text = toLife ? message.fact ?? model.facts[message.id] ?? (model.factFailed.contains(message.id) ? message.text : nil) : message.text
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow(toLife ? "A fact from this discussion" : "A detail of this dream")
+                if let text {
+                    Text(text).font(.system(.callout, design: .serif)).padding(.bottom, 6)
+                    Button(toLife ? "Save to Life notes" : "Add to dream") { take(text, toDream: !toLife, offered: offered) }.buttonStyle(.secondary).font(.callout)
+                } else { ProgressView().padding(.vertical, 6) }
             }
+            .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.line))
+            .padding(.trailing, 25)
+            .accessibilityElement(children: .contain)
+            .task(id: message.id) { if toLife, message.fact == nil { await model.writeFact(app, messageID: message.id) } }
         }
     }
-    private func take(_ message: Message, toDream: Bool, offered: (messageId: String, offer: Offer, replyId: String)?) {
+    private func take(_ text: String, toDream: Bool, offered: (messageId: String, offer: Offer, replyId: String)?) {
         if let offered { model.answerOffer(app, replyId: offered.replyId) }
-        handoff = Handoff(text: message.text, toDream: toDream)
+        handoff = Handoff(text: text, toDream: toDream)
     }
 
     @ViewBuilder private var pendingBlock: some View {
@@ -228,12 +270,17 @@ struct DiscussionView: View {
         return VStack(alignment: .leading, spacing: 4) {
             if model.discussionOff { Hint("Discussion is off for this dream.") } else {
                 HStack(alignment: .bottom, spacing: 7) {
+                    // The prototype's + left of the field attaches a life note (Re-Design, Life notes 2).
+                    Button { choosingNote = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(.secondary).accessibilityLabel("Add a life note").accessibilityIdentifier("attachNote")
+                        .disabled(app.me?.useHistory != true || (model.conversation?.memories.count ?? 0) >= app.limits.maxAttachedMemories || model.conversation == nil)
                     TextField("Ask about this dream…", text: $message, axis: .vertical).lineLimit(1...5).field().accessibilityLabel("Message")
                     Button { let text = message; message = ""; Task { await model.send(app, text: text) } } label: { Image(systemName: "arrow.up") }
                         .buttonStyle(.primary).accessibilityLabel("Send message")
                         .disabled(blank || length > app.limits.maxMessageChars || model.turnInProgress || model.isRestarting || model.pending?.state == .stillWorking)
                 }
                 if length > app.limits.maxMessageChars { Hint("\(length) / \(app.limits.maxMessageChars) characters") }
+                attachedNotes
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
@@ -241,6 +288,50 @@ struct DiscussionView: View {
         .padding(.bottom, app.barHeight)
         .background(Color.paper.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Color.line).frame(height: 1) }
+    }
+}
+
+extension DiscussionView {
+    // Re-Design, Life notes 2: the + beside the message field attaches a life note to the whole discussion; its chips sit below.
+    var attachedNotes: some View {
+        let notes = model.conversation?.memories ?? []
+        return Wrap(spacing: 7) {
+            ForEach(notes) { note in
+                Button { Task { await model.attach(app, memoryID: note.id, detaching: true) } } label: {
+                    HStack(spacing: 4) { Text(note.label).strikethrough(!note.allowAnalysis); Image(systemName: "xmark").imageScale(.small) }
+                        .font(.caption).foregroundStyle(note.allowAnalysis ? Color.ink : Color.muted)
+                        .padding(.horizontal, 10).padding(.vertical, 5).background(Color.soft, in: Capsule())
+                }.buttonStyle(.plain).accessibilityLabel("Remove \(note.label)")
+            }
+        }
+    }
+}
+
+// Lists the notes that can be given to the AI; picking one attaches it and closes the sheet.
+struct NotePicker: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var model = NotesModel()
+    let attached: Set<String>
+    let choose: (String) -> Void
+    var body: some View {
+        let notes = model.items.filter { $0.allowAnalysis && !attached.contains($0.id) }
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 13) {
+                    if let error = model.error { ErrorCard(error) { Task { await model.load(app) } } }
+                    if notes.isEmpty && !model.isLoading && model.error == nil { EmptyCard("No notes to add") }
+                    ForEach(notes) { note in Button { choose(note.id); dismiss() } label: { NoteCard(note: note) }.buttonStyle(.plain) }
+                    if model.hasMore { Button("Load more") { Task { await model.load(app, more: true) } }.buttonStyle(.secondary).disabled(model.isLoading) }
+                    if model.isLoading { ProgressView().frame(maxWidth: .infinity) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(24)
+            }
+            .dreamPage()
+            .page(Header("Add a life note", leading: { Button("Cancel") { dismiss() }.buttonStyle(.quiet) }, trailing: { EmptyView() }), aboveBar: false)
+            .task { await model.load(app) }
+        }
     }
 }
 

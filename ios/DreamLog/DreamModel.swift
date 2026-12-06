@@ -113,7 +113,6 @@ final class DreamModel {
         }
         if draft == nil && newEntry && dream == nil {
             draft = Draft(dreamId: id, dreamDate: journalDate())
-            if let draft { _ = await persist(draft, app: app) }
             return
         }
         if let draft, draft.baseRevision == 0 && !draft.unconfirmed { isEditing = true; return }
@@ -371,7 +370,7 @@ final class DreamModel {
     }
     @discardableResult func close(_ app: AppModel) async -> Bool {
         guard !deleted, !isSending, await flush(app), current(app), let draft else { return deleted }
-        if draft.baseRevision == 0 && !draft.unconfirmed && draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if draft.isEmptyNewText {
             if case .success = await app.store.deleteDraft(id) { return true }
             error = "Could not remove the empty draft."; return false
         }

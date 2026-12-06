@@ -2,12 +2,14 @@ import os
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 14
+MAX_VISUAL_BYTES = 10000000
 MAX_NOTE_PHOTOS = 5
 MAX_PHOTO_BYTES = 5000000
 MAX_JSON_BYTES = 262144
 CHECKIN_KEEP_DAYS = 14
-LIMITS = dict(zip(("max_dream_chars", "max_title_chars", "max_memory_chars", "max_message_chars", "max_summary_chars", "max_tag_chars", "max_label_chars", "max_pattern_note_chars", "max_adjustment_chars", "max_scene_chars", "max_recording_seconds", "max_audio_bytes"), (20000, 120, 2000, 2000, 600, 60, 60, 300, 300, 4000, 600, 10000000), strict=True))
+MAX_FACT_EXAMPLES = 5
+LIMITS = dict(zip(("max_dream_chars", "max_title_chars", "max_memory_chars", "max_message_chars", "max_summary_chars", "max_tag_chars", "max_label_chars", "max_pattern_note_chars", "max_adjustment_chars", "max_scene_chars", "max_recording_seconds", "max_audio_bytes", "max_attached_memories"), (20000, 120, 2000, 2000, 600, 60, 60, 300, 300, 4000, 600, 10000000, 3), strict=True))
 CAPS = {"text": 200, "image": 10, "video": 2}
 CEILINGS = {"text": 2000, "image": 100, "video": 20}
 MAX_ATTEMPTS = 3
@@ -18,6 +20,10 @@ START_WORKER = True
 PROVIDER_TIMEOUT_SECONDS = 120
 MAX_TAGS = 30
 TAG_CATEGORIES = ("person", "place", "object", "action", "emotion", "theme")
+MAX_RELATED_CANDIDATES = 20
+MAX_RELATED_DREAMS = 3
+MAX_HISTORY_BYTES = 24000
+MAX_ANALYSIS_CONTEXT_BYTES = 64000
 MAX_CONTEXT_MEMORIES = 20
 # Notes the user adds by hand come on top of the automatic pick, with their own limit (Re-Design list, 6 November 2026).
 MAX_ADDED_MEMORIES = 4

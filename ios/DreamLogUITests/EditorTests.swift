@@ -117,3 +117,36 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(app.buttons["tab_add"].waitForExistence(timeout: 5))
     }
 }
+
+
+extension EditorTests {
+    func testLeavingUntouchedDreamDoesNotAddJournalRow() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let acknowledge = app.buttons["I acknowledge this notice"]
+        if app.staticTexts["Privacy notice"].waitForExistence(timeout: 3) {
+            for _ in 0..<5 where !acknowledge.isHittable { app.swipeUp() }
+            acknowledge.tap()
+        }
+        app.signUpIfAsked()
+        XCTAssertTrue(app.buttons["tab_journal"].waitForExistence(timeout: 10))
+        app.buttons["tab_journal"].tap()
+        let untitledBefore = app.staticTexts.matching(identifier: "Untitled dream").count
+        let waitingBefore = app.staticTexts.matching(identifier: "Saved on this device · Waiting to sync").count
+        for useBack in [false, true] {
+            app.buttons["tab_add"].tap()
+            XCTAssertTrue(app.textViews["journalText"].waitForExistence(timeout: 5))
+            if useBack {
+                app.buttons["Back"].tap()
+            } else {
+                let cancel = app.buttons["cancelJournal"]
+                for _ in 0..<4 where !cancel.isHittable { app.swipeUp() }
+                cancel.tap()
+            }
+            XCTAssertTrue(app.textViews["journalText"].waitForNonExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts.matching(identifier: "Untitled dream").count, untitledBefore)
+            XCTAssertEqual(app.staticTexts.matching(identifier: "Saved on this device · Waiting to sync").count, waitingBefore)
+        }
+    }
+}

@@ -17,6 +17,7 @@ import providers
 import records
 import tasks
 from test_foundation import client, credential
+from test_tag_library import tag
 
 TEXT = 'I walked by the “Blue  Lake” at night.\nMy teacher said: don\'t run! I felt calm, then afraid of (the) bell+.'
 SUMMARY = 'A night walk by a lake where a teacher calls out.'
@@ -98,6 +99,8 @@ async def test_saving_schedules_organize_once_per_text_revision(client, clock):
 async def test_organize_saves_checked_summary_and_tags(client, clock, gemini, caplog):
     caplog.set_level(logging.INFO, logger='dreamlog')
     headers, user, dream_id = await journal(client)
+    for name in ['blue lake', 'teacher', 'calm', 'fear']:
+        await tag(client, headers, name)
     gemini.answers.append({'summary': f'  {SUMMARY}  ', 'items': [
         item('place', '  Blue   LAKE ', 'the "blue lake"'),
         item('person', 'Teacher', 'teacher said: don’t run!', 'stated'),
@@ -114,7 +117,7 @@ async def test_organize_saves_checked_summary_and_tags(client, clock, gemini, ca
     task = (await organize_tasks(dream_id))[0]
     assert (task['status'], task['attempts'], task['error_code']) == ('completed', 1, None)
     output = (await db.rwdb.execute_fetchall("SELECT * FROM outputs WHERE dream_id=?", (dream_id,)))[0]
-    assert (json.loads(output['content']), output['model'], output['instruction_version'], output['dream_revision'], output['status']) == ({'summary': SUMMARY}, 'test-text-model', 'organize-2', 1, 'current')
+    assert (json.loads(output['content']), output['model'], output['instruction_version'], output['dream_revision'], output['status']) == ({'summary': SUMMARY}, 'test-text-model', 'organize-3', 1, 'current')
     stored = [tuple(row) for row in await db.rwdb.execute_fetchall('SELECT category,text,excerpt,feeling FROM tags WHERE output_id=? ORDER BY rowid', (output['id'],))]
     assert stored == [('place', 'blue lake', 'the “Blue  Lake”', None), ('person', 'teacher', "teacher said: don't run!", None), ('emotion', 'calm', 'I felt calm', 'stated'), ('emotion', 'fear', 'afraid of (the) bell+', 'inferred')]
     assert await used(user) == 1
@@ -171,10 +174,12 @@ async def test_summary_limits_and_invalid_answers(client, clock, gemini):
 
 async def test_at_most_max_tags_are_kept(client, clock, gemini):
     text = ' '.join(f'word{number}' for number in range(40))
-    _, _, dream_id = await journal(client, text=text)
+    headers, _, dream_id = await journal(client, text=text)
+    for number in range(35):
+        await tag(client, headers, f'thing {number}')
     gemini.answers.append({'summary': SUMMARY, 'items': [item('object', f'thing {number}', f'word{number}') for number in range(35)]})
     assert await tasks.run_once()
-    assert len(await db.rwdb.execute_fetchall('SELECT id FROM tags WHERE dream_id=?', (dream_id,))) == 30
+    assert len(await db.rwdb.execute_fetchall('SELECT id FROM tags WHERE dream_id=?', (dream_id,))) == 5
 
 
 async def test_edit_or_delete_during_the_call_saves_nothing(client, clock, gemini):
@@ -221,6 +226,8 @@ async def test_daily_limit_fails_the_task_without_calling_gemini(client, clock, 
 
 async def test_new_revision_outdates_then_replaces_the_organization(client, clock, gemini):
     headers, _, dream_id = await journal(client)
+    for name in ['lake', 'sea']:
+        await tag(client, headers, name)
     gemini.answers.append({'summary': SUMMARY, 'items': [item('place', 'lake', 'Blue  Lake')]})
     assert await tasks.run_once()
     await client.put(f'/v1/dreams/{dream_id}', headers=headers, json={'base_revision': 1, 'text': 'A second invented account by the sea.', 'dream_date': '2026-10-08'})
@@ -442,6 +449,8 @@ def test_wrap_account_uses_a_fresh_marker_each_call():
 
 async def test_tag_corrections_are_read_into_the_organization_and_filter(client, clock, gemini):
     headers, user, dream_id = await journal(client)
+    for name in ['lake', 'blue lake', 'teacher', 'calm']:
+        await tag(client, headers, name)
     gemini.answers.append({'summary': SUMMARY, 'items': [item('place', 'lake', 'Blue  Lake'), item('person', 'teacher', 'teacher'), item('emotion', 'calm', 'felt calm', 'stated')]})
     assert await tasks.run_once()
     output_id = (await db.rwdb.execute_fetchall('SELECT id FROM outputs WHERE dream_id=?', (dream_id,)))[0][0]
@@ -502,3 +511,49 @@ async def test_a_generated_title_follows_the_text_after_an_edit(client, clock, g
         while await tasks.run_once():
             pass
     assert (await dream(client, headers, dream_id))['title'] == 'A lake in spring'
+
+
+async def test_auto_tags_only_select_owned_library_and_never_create_names(client, clock, gemini):
+    headers, user, dream_id = await journal(client)
+    existing = await tag(client, headers, 'Blue Lake')
+    await tag(client, credential(), 'teacher')
+    gemini.answers.append({'summary': SUMMARY, 'items': [
+        item('place', 'blue lake', 'Blue  Lake'),
+        item('theme', 'blue lake', 'Blue  Lake'),
+        item('person', 'teacher', 'teacher'),
+        item('emotion', 'fear', 'afraid'),
+    ]})
+    assert await tasks.run_once()
+    result = await dream(client, headers, dream_id)
+    assert result['custom_tags'] == [existing]
+    assert len(result['organization']['tags']) == 1
+    assert (await client.get('/v1/tag-library', headers=headers)).json()['tags'] == [existing]
+    assert 'Blue Lake' in gemini.calls[0]['instruction']
+    assert 'teacher' not in gemini.calls[0]['instruction']
+
+
+async def test_empty_library_still_summarizes_without_creating_tags(client, clock, gemini):
+    headers, _, dream_id = await journal(client)
+    gemini.answers.append({'summary': SUMMARY, 'items': [item('place', 'lake', 'Lake')]})
+    assert await tasks.run_once()
+    result = await dream(client, headers, dream_id)
+    assert result['organization']['summary'] == SUMMARY
+    assert result['organization']['tags'] == [] and result['custom_tags'] == []
+    assert (await client.get('/v1/tag-library', headers=headers)).json()['tags'] == []
+
+
+@pytest.mark.parametrize('change', ['delete', 'rename'])
+async def test_tag_changed_during_selection_is_not_attached(client, clock, gemini, change):
+    headers, _, dream_id = await journal(client)
+    existing = await tag(client, headers, 'lake')
+    async def changed():
+        path = '/v1/tag-library/' + existing['id']
+        if change == 'delete':
+            await client.delete(path, headers=headers)
+        else:
+            await client.put(path, headers=headers, json={'text': 'Ocean'})
+        return {'summary': SUMMARY, 'items': [item('place', 'lake', 'Lake')]}
+    gemini.answers.append(changed)
+    assert await tasks.run_once()
+    result = await dream(client, headers, dream_id)
+    assert result['organization']['tags'] == [] and result['custom_tags'] == []

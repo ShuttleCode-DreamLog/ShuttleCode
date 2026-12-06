@@ -123,19 +123,21 @@ async def schedule_processing(connection, dream_id, run_after=None):
         if ended:
             await tasks.schedule(connection, "analyze", f"analyze:{dream_id}:{dream['revision']}:initial", dream["user_id"], dream_id, None, dream["revision"])
     # Indexing follows organization, or starts at once when analysis is off and organization will not run (rule 4).
-    # ④ 用户允许 pattern 才建向量（allow_patterns，对应 “Patterns and search” 开关）。向量要用上整理出的标签，所以等整理结束；
-    #   如果关了分析，organize 永远不会跑，等下去就永远建不了，所以直接开始，搜索也能找到这条梦。
-    if ready and dream["allow_patterns"] and (ended or not dream["allow_analysis"]):
+    # ④ 用户允许 pattern（allow_patterns，对应 “Patterns and search” 开关）或允许历史参考（allow_history）才建向量。
+    #   向量要用上整理出的标签，所以等整理结束；如果关了分析，organize 永远不会跑，等下去就永远建不了，所以直接开始，搜索也能找到这条梦。
+    if ready and (dream["allow_patterns"] or dream["allow_history"]) and (ended or not dream["allow_analysis"]):
         # state = 梦ID:正文 revision:描述 revision。描述 revision 是 organization 结果自己的版本号，用户改了标签就加 1，
         # key 跟着变，向量就会按改过的标签重建（description_revision 上面的注释）。
         state = f"{dream_id}:{dream['revision']}:{await description_revision(connection, dream)}"
         # key 末尾再加 index_version()（嵌入模型名 + 维度）：换了嵌入模型，key 不同，所有梦都会重建向量。
+        # 只允许历史参考、不允许 pattern 时 key 再带 ":history"，和允许 pattern 时建的向量区分开。
+        index_key = f"index_dream:{state}:{index_version()}" + (":history" if not dream["allow_patterns"] else "")
         # run_after：最早什么时候执行。启动时补建向量会把每条梦错开一段时间，新写的梦不用排在整本日记后面。
-        await tasks.schedule(connection, "index_dream", f"index_dream:{state}:{index_version()}", dream["user_id"], dream_id, None, dream["revision"], run_after)
-        # ⑤ 向量已经建好（同一个 key 的 index_dream 已经 completed），并且允许分析，就排 match_patterns，把这条梦的标签归入 pattern。
+        await tasks.schedule(connection, "index_dream", index_key, dream["user_id"], dream_id, None, dream["revision"], run_after)
+        # ⑤ 向量已经建好（同一个 key 的 index_dream 已经 completed），并且允许 pattern 和分析，就排 match_patterns，把这条梦的标签归入 pattern。
         # 平时是 index_dream 完成时自己排 match_patterns（patterns.py 的 index_dream 末尾），key 和这里相同，不会重复；
         # 这里补的是另一种情况：向量早就建好了，用户后来才打开分析，index_dream 不会再跑，只能在这里排上。
-        if dream["allow_analysis"] and await connection.execute_fetchall("SELECT 1 FROM tasks WHERE request_key=? AND status='completed'", (f"index_dream:{state}:{index_version()}",)):
+        if dream["allow_patterns"] and dream["allow_analysis"] and await connection.execute_fetchall("SELECT 1 FROM tasks WHERE request_key=? AND status='completed'", (index_key,)):
             await tasks.schedule(connection, "match_patterns", f"match_patterns:{state}", dream["user_id"], dream_id, None, dream["revision"])
     # AI integration point: rule 1 (transcribe) is added with voice capture (wiki 4.1, rule 6).
 

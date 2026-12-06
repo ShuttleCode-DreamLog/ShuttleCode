@@ -24,4 +24,6 @@ export VERTEX_TOKEN_COMMAND="${VERTEX_TOKEN_COMMAND:-gcloud auth print-access-to
 # The model is a deployment fact (wiki 4.3.1); this default passed the free-tier trial calls of 15 October 2026.
 export TEXT_MODEL="${TEXT_MODEL:-gemini-3.1-flash-lite}"
 export EMBEDDING_MODEL="${EMBEDDING_MODEL:-gemini-embedding-001}"
+export IMAGE_MODEL="${IMAGE_MODEL:-gemini-3.1-flash-image}"
+export IMAGE_LOCATION="${IMAGE_LOCATION:-global}"
 exec uv run --locked python dreamlogd.py

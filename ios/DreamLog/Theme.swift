@@ -39,6 +39,20 @@ extension View {
             .background(Color.card, in: RoundedRectangle(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.line))
     }
+    func journalCard(dreamId: String, visualId: String?) -> some View {
+        padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Color.card
+                    .overlay {
+                        if let visualId {
+                            DreamPreviewImage(dreamId: dreamId, visualId: visualId)
+                            LinearGradient(colors: [Color.card.opacity(0.22), Color.card.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                        }
+                    }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.line))
+    }
     func field() -> some View {
         padding(12).background(Color.card, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.line))
