@@ -2,7 +2,7 @@
 
 This page lists implemented routes. Routes and fields that the remaining Skeletal cards need are agreed in [SkeletalContracts.md](SkeletalContracts.md).
 
-Local origin: `https://127.0.0.1:8443`, which Debug builds use. The deployed course server uses the same paths at `https://34.66.84.214`; only Release builds and ship checks call it. Every route below except `POST /v1/accounts` and `POST /v1/sessions` requires `Authorization: Bearer <lowercase UUID>`, the account's user ID that those two routes return (see Accounts). The app stores it only in device-only Keychain. Standalone development clients should use their own test UUID; never copy or print a real user's credential.
+Origin: `https://127.0.0.1:8443`, the backend on the developer's Mac, which Debug and Release builds both use; the course server at `https://34.66.84.214` served the same paths until the app stopped using it on 6 December 2026. Every route below except `POST /v1/accounts` and `POST /v1/sessions` requires `Authorization: Bearer <lowercase UUID>`, the account's user ID that those two routes return (see Accounts). The app stores it only in device-only Keychain. Standalone development clients should use their own test UUID; never copy or print a real user's credential.
 
 Send `Content-Type: application/json` for JSON bodies. Timestamps are Unix milliseconds. IDs are lowercase UUIDs chosen by the client before saving and reused on retry. Unknown body fields do not grant access. Errors use `{"error":"code","message":"message","request_id":"…","current_revision":null}` and the `X-Request-ID` header; conflicts include the current revision.
 

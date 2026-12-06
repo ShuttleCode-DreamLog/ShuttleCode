@@ -16,4 +16,4 @@ Journal and Notes support creation, reading, editing and deletion. Journal saves
 - [Verification record](docs/Verification.md)
 - [Coding instructions](CLAUDE.md)
 
-A Debug build (Xcode's Run and the test schemes) connects to the backend on your Mac: start `./scripts/run-local.sh`, trust its certificate on the simulator, then run `ios/DreamLog.xcodeproj`. Only Release builds use the deployed course server `https://34.66.84.214`; point a Debug build there only to check a feature that is about to ship (`DREAMLOG_SERVER_URL=https://34.66.84.214` on the build command, with `backend/deploy/dreamlog.crt` trusted), so everyday work does not load the shared server. See the local guide for exact commands.
+A Debug build (Xcode's Run and the test schemes) connects to the backend on your Mac: start `./scripts/run-local.sh`, trust its certificate on the simulator, then run `ios/DreamLog.xcodeproj`. Release builds use the same local backend; the course server `https://34.66.84.214` is no longer used by the app (6 December 2026). To run on a phone, override `DREAMLOG_SERVER_URL` with your Mac's LAN address on the build command. See the local guide for exact commands.

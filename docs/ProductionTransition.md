@@ -1,5 +1,7 @@
 # Local development to cloud and App Store
 
+Status (6 December 2026): the app no longer points at the Google Cloud VM `34.66.84.214`; Debug and Release both use the backend on the developer's Mac. The deployment record below is kept for reference.
+
 The requested first milestone is a cloneable Mac setup. Local and deployed builds use the same Swift app, Python application, REST endpoints, JSON types, identity rules, privacy gate, ownership checks and deletion workflow. Local setup does not introduce a separate mock backend.
 
 ## Configuration changes, without business-code changes
