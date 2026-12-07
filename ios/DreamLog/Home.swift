@@ -7,7 +7,7 @@ struct HomeView: View {
     @State private var model = JournalModel()
     @State private var patterns = PatternsModel()
     @State private var path = NavigationPath()
-    @State private var dictation = Dictation()
+    private var dictation: Dictation { app.dictation }
     @State private var heard = ""
     @State private var cancelling = false
     @State private var micFrame = CGRect.zero

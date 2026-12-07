@@ -11,7 +11,7 @@ struct DreamEditorView: View {
     @State private var confirmingDelete = false
     @State private var confirmingDiscard = false
     @State private var confirmingClose = false
-    @State private var dictation = Dictation()
+    private var dictation: Dictation { app.dictation }
     @State private var cancelling = false
     @State private var micFrame = CGRect.zero
     @FocusState private var textFocused: Bool

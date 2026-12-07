@@ -44,6 +44,9 @@ final class AppModel {
     var signingIn = false
     private(set) var client: APIClient?
     let store: LocalStore
+    // One speech pipeline for the whole app: Home and the editor sheet over it each owning a prepared analyzer left the
+    // editor's results stream failing at once ("Voice input stopped", 6 December 2026), and one microphone needs one.
+    let dictation = Dictation()
     private let defaults: UserDefaults
     private let identity: Identity
     private let baseURL: URL

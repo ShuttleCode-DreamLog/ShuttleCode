@@ -124,7 +124,7 @@ final class Dictation {
             analyzer = nil
             stopAudio()
             phase = .idle
-            self.error = "Voice input stopped. What was heard is kept."
+            self.error = "Voice input stopped (\(error.localizedDescription)). What was heard is kept."
         } catch {}
     }
 
