@@ -70,9 +70,15 @@ final class TagLibraryTests: XCTestCase {
         app.buttons["Rename"].tap()
         let renamed = names[0] + " edited"
         let field = app.alerts.textFields.firstMatch
-        field.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        // The alert's field is focused already; a tap on a focused field opens the edit menu, which then swallows the tap on Save.
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: names[0].count) + renamed)
-        app.alerts.buttons["Save"].tap()
+        // A Save tapped while the typed text is still settling in the alert is lost; the tap waits for the field to hold the name.
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", renamed), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 5), .completed)
+        let save = app.alerts.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 3) && save.isHittable)
+        save.tap()
         XCTAssertTrue(app.buttons[renamed].waitForExistence(timeout: 5))
         for name in [renamed, names[1], names[2]] {
             app.buttons["Manage \(name)"].tap()

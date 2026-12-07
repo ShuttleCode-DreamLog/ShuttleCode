@@ -76,7 +76,11 @@ final class EditorTests: XCTestCase {
         app.buttons["Discard"].tap()
         XCTAssertTrue(journalEditor.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Edit Dream"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Original invented dream."].exists)
+        // Every section but Summary starts folded (3 December 2026), so the text is read after unfolding Original text.
+        let originalText = app.buttons["fold-originalText"]
+        XCTAssertTrue(originalText.waitForExistence(timeout: 5))
+        if originalText.value as? String == "Collapsed" { originalText.tap() }
+        XCTAssertTrue(app.staticTexts["Original invented dream."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Original invented dream. Discard this edit."].exists)
         let deleteDream = app.buttons["Delete Dream"]
         for _ in 0..<10 where !(deleteDream.exists && deleteDream.isHittable) { app.swipeUp() }
