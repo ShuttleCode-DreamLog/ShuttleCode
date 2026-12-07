@@ -230,15 +230,30 @@ struct DiscussionView: View {
             // A dream detail keeps the user's words; a life fact is the AI's sentence, or the message itself if it could not be written.
             let text = toLife ? message.fact ?? model.facts[message.id] ?? (model.factFailed.contains(message.id) ? message.text : nil) : message.text
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow(toLife ? "A fact from this discussion" : "A detail of this dream")
+                Eyebrow(toLife ? "New fact" : "New detail")
                 if let text {
                     Text(text).font(.system(.callout, design: .serif)).padding(.bottom, 6)
-                    Button(toLife ? "Save to Life notes" : "Add to dream") { take(text, toDream: !toLife, offered: offered) }.buttonStyle(.secondary).font(.callout)
+                    // A life fact opens the note editor, where it can still be discarded; it is its own note, never part of the
+                    // dream, so its card has that one action (6 December 2026). A dream detail keeps Add to Life notes at hand
+                    // too: the model only guesses, and a message about waking life offered as a dream detail is still kept as a
+                    // note, in the user's own words.
+                    HStack(spacing: 10) {
+                        if toLife { Button("Add to Life notes") { take(text, toDream: false, offered: offered) }.buttonStyle(.secondary).font(.callout).lineLimit(1).fixedSize() }
+                        else {
+                            Button("Add to dream") { take(text, toDream: true, offered: offered) }.buttonStyle(.secondary).font(.callout).lineLimit(1).fixedSize()
+                            Button("Add to Life notes") { take(message.text, toDream: false, offered: offered) }.buttonStyle(.quiet).font(.callout).lineLimit(1).fixedSize()
+                        }
+                    }
                 } else { ProgressView().padding(.vertical, 6) }
             }
             .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.line))
+            // Discard puts the card away without opening anything; the next reply would have replaced it anyway.
+            .overlay(alignment: .topTrailing) {
+                Button { model.answerOffer(app, replyId: offered.replyId) } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Color.muted).padding(12) }
+                    .buttonStyle(.plain).accessibilityLabel("Discard")
+            }
             .padding(.trailing, 25)
             .accessibilityElement(children: .contain)
             .task(id: message.id) { if toLife, message.fact == nil { await model.writeFact(app, messageID: message.id) } }

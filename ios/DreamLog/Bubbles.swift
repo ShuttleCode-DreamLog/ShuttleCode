@@ -32,7 +32,6 @@ private struct BubbleView: View {
     let phase: Int
     let select: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var afloat = false
     private static let drifts: [(CGSize, CGSize)] = [
         (CGSize(width: -4, height: 4), CGSize(width: 5, height: -4)), (CGSize(width: 4, height: 3), CGSize(width: -5, height: -3)),
         (CGSize(width: -3, height: -4), CGSize(width: 3, height: 5)), (CGSize(width: 5, height: -2), CGSize(width: -4, height: 4))
@@ -53,11 +52,13 @@ private struct BubbleView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
-        .offset(reduceMotion ? .zero : afloat ? drift.1 : drift.0)
-        // Scoped to the offset: a withAnimation(.repeatForever) in onAppear leaks into every transaction, including the
-        // scroll view's, which then could not be scrolled past the cluster.
-        .animation(reduceMotion ? nil : .easeInOut(duration: 2.8 + Double(phase % 3) * 0.6).delay(Double(phase) * 0.3).repeatForever(autoreverses: true), value: afloat)
-        .onAppear { afloat = true }
+        // A phase animator owns the drift: each swing is one finite animation between the two offsets. A repeatForever
+        // animation keyed to an onAppear flag swept up whatever else changed in that first transaction (at launch the cluster
+        // was still growing from its provisional size), so the bubbles kept swinging by that whole distance until the page
+        // was rebuilt (6 December 2026); a withAnimation in onAppear had earlier leaked into the scroll view's transactions.
+        .phaseAnimator([false, true]) { content, afloat in
+            content.offset(reduceMotion ? .zero : afloat ? drift.1 : drift.0)
+        } animation: { _ in .easeInOut(duration: 2.8 + Double(phase % 3) * 0.6).delay(Double(phase) * 0.3) }
     }
 }
 
@@ -83,6 +84,7 @@ nonisolated struct ClusterLayout: Layout {
             let radius = 36 + 24 * CGFloat(weight / largest)
             var distance: CGFloat = 0
             var center = CGPoint.zero
+            // A synchronous geometric search that ends within a few dozen steps, not a wait on anything.
             search: while true {
                 for step in 0..<36 {
                     let angle = CGFloat(step) / 36 * 2 * .pi + CGFloat(index) * 2.4

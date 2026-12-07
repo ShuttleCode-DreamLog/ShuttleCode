@@ -62,6 +62,8 @@ extension View {
     }
     // Pull to refresh on a ScrollView (iOS 27) cancels its task as soon as the content changes, which turned the in-flight
     // load into "interrupted" and emptied the list; the load runs in its own task so the pull only ends the spinner.
+    // `@MainActor` on these closure types is the project's default isolation spelled out: a screen's load touches its
+    // observable models, and a closure parameter type carries no isolation of its own.
     func reloadable(_ load: @escaping @MainActor () async -> Void) -> some View {
         refreshable { await Task { await load() }.value }
     }

@@ -145,6 +145,11 @@ struct DreamDetailView: View {
                     // Sources and the AI switches are kept off the prototype's page until asked for.
                     ForEach(dreamSections(sectionOrder)) { section in sectionBlock(section, dream: dream) }
                     Button("Arrange sections") { arranging = true }.buttonStyle(.quiet).padding(.top, 8).accessibilityIdentifier("arrangeSections")
+                    // The discussion's entry has its own heading under the arranged sections, never folded (user's request,
+                    // 6 December 2026); the conversation still continues the analysis and reads the same supporting life notes,
+                    // which the server supplies to every reply.
+                    Heading("Discuss about this dream").padding(.top, 8)
+                    discussionBlock(dream)
                     foldHeading("AI use", key: "aiUse")
                     if !collapsed.contains("aiUse") { permissionsBlock(dream) }
                     Button("Delete Dream", role: .destructive) { confirmingDelete = true }.buttonStyle(.quiet).padding(.top, 8)
@@ -280,15 +285,15 @@ struct DreamDetailView: View {
             if let mood = dream.mood { Hint("Mood · \(mood.rawValue.capitalized)") }
         case .summary: organizationBlock(dream)
         case .visuals: VisualsView(dream: dream)
-        case .analysis:
-            analysisBlock(dream)
-            // The discussion entry stays with the analysis it continues (wiki 4.6.6).
-            if !dream.permissions.discussion { Hint("Discussion is off") }
-            else if !dream.text.isEmpty {
-                NavigationLink(value: Route.conversation(id, title: dream.title ?? "Dream")) {
-                    Label("Conversation analysis", systemImage: "bubble.left.and.bubble.right")
-                }.buttonStyle(.primary).padding(.top, 8)
-            }
+        case .analysis: analysisBlock(dream)
+        }
+    }
+    @ViewBuilder private func discussionBlock(_ dream: Dream) -> some View {
+        if !dream.permissions.discussion { Hint("Discussion is off") }
+        else if !dream.text.isEmpty {
+            NavigationLink(value: Route.conversation(id, title: dream.title ?? "Dream")) {
+                Label("Open discussion", systemImage: "bubble.left.and.bubble.right")
+            }.buttonStyle(.primary)
         }
     }
 

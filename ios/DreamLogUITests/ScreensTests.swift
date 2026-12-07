@@ -31,7 +31,7 @@ final class ScreensTests: XCTestCase {
             acknowledge.tap()
         }
         app.signUpIfAsked()
-        XCTAssertTrue(app.buttons["typeDream"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["recordDream"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.activityIndicators.firstMatch.waitForNonExistence(timeout: 15))
         snapshot(app, "S00 Home")
         var seeded = false
@@ -104,6 +104,6 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Make space your way."].waitForExistence(timeout: 5))
         snapshot(app, "S08 Settings")
         app.buttons["Home"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["typeDream"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["recordDream"].waitForExistence(timeout: 5))
     }
 }

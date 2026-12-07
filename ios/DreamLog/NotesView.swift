@@ -40,6 +40,7 @@ struct NotesView: View {
             .reloadable { await model.load(app) }
             .onChange(of: path) { _, value in if value.isEmpty { Task { await model.load(app) } } }
             .onChange(of: app.refreshes) { Task { await model.load(app) } }
+            .onChange(of: app.tabVisits) { path = [] }
             .onChange(of: query) { _, value in
                 if value.isEmpty && !model.query.isEmpty { model.query = ""; Task { await model.load(app) } }
             }

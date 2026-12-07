@@ -1,6 +1,7 @@
 import Foundation
 
-nonisolated struct EntryRoute: Identifiable { let id: String }
+// `text` is what Home's microphone heard: the new dream's editor opens with it already in the text box.
+nonisolated struct EntryRoute: Identifiable { let id: String; var text: String? = nil }
 
 func journalDate(_ date: Date = .now) -> String {
     let formatter = DateFormatter()

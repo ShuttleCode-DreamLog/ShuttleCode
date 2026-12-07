@@ -125,6 +125,7 @@ struct PatternsView: View {
             .task { await model.load(app) }
             .onChange(of: path) { _, value in if value.isEmpty { Task { await model.load(app) } } }
             .onChange(of: app.refreshes) { Task { await model.load(app) } }
+            .onChange(of: app.tabVisits) { path = NavigationPath() }
         }
         // On the stack, not its root page, so the bar's + also works while a pattern is open.
         .sheet(isPresented: $app.newPattern, onDismiss: { Task { await model.load(app) } }) {

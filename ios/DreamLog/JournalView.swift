@@ -50,6 +50,7 @@ struct JournalView: View {
             }
             .onChange(of: path) { _, value in if value.isEmpty { Task { await model.load(app) } } }
             .onChange(of: app.refreshes) { Task { await model.load(app) } }
+            .onChange(of: app.tabVisits) { path = [] }
             .onChange(of: app.requestedTag, initial: true) { _, requested in
                 guard let requested else { return }
                 app.requestedTag = nil

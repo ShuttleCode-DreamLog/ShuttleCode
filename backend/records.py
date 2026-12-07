@@ -71,66 +71,31 @@ def index_version():
     return f"{os.environ.get('EMBEDDING_MODEL', '')}:{config.EMBEDDING_DIMENSIONS}"
 
 
-# 【代码评审速查】schedule_processing：看一条梦现在的状态，把它接下来该做的 AI 任务排进 tasks 表（后台 worker 再去领取执行）。
-# 任务链：organize 摘要、标签、标题 → analyze 分析 + index_dream 生成向量 → match_patterns 归入 pattern。
-# 调用位置（凡是可能让下一步任务变成可以做的事件，都调用它一次）：
-#   dreams.py：保存梦且正文变了、AI 开关打开或关闭分析、修改标签、organize 完成；
-#   tasks.py：organize 因非额度原因失败、服务重启时恢复卡住的任务；
-#   patterns.py：index_dream / match_patterns 发现描述已经过期、启动时给还没有向量的梦补建（run_after 错开时间）。
-# 步骤：① 读出这条梦 → ② 算 pending / ready / ended 三个状态 → ③ 排 organize，整理结束后再排 analyze
-#      → ④ 整理结束（或者不分析）就排 index_dream → ⑤ 向量已经建好就排 match_patterns。
-# 对应需求：保存文本梦时，每个新的正文 revision 都安排 organize；只改标题、心情、日期不排任何任务（revision 不变，key 也不变）；
-#   wiki 4.3.6 rule 2-4 规定的先后顺序。
-# 设计理由：
-#  - 这是一个“按现状补齐”的函数，不记“上一步做到哪了”：每次都从数据库重新判断，所以调用多少次、从哪里调用都没关系。
-#  - 幂等靠 request_key：key 里带 dream_id 和 revision，tasks.schedule 用 INSERT … ON CONFLICT(request_key) DO UPDATE … WHERE status='obsolete'，
-#    同一个 key 已经有任务（等待、运行、完成、失败）就什么都不做，只有被标成 obsolete 的才重新激活。所以重复调用不会重复花 Vertex 额度。
-#  - 正文一改 revision 就加 1，key 跟着变，新的一轮任务自然产生；旧 revision 的任务执行时发现过期，返回 Obsolete。
-#  - 参数 connection 是调用方的事务：任务和触发它的修改（比如保存梦）在同一个事务里提交，要么一起成功，要么一起回滚，
-#    不会出现梦存上了、任务却丢了，或者梦没存上、任务却排上了。
-#  - cap_reached / ceiling_reached 是额度用完（个人每日上限 / 全站上限），不算“结束”：额度失败会挡住后面所有步骤，
-#    等额度恢复后重试；其他原因的失败算结束，后面的步骤照常进行，不让一个失败卡住整条链。
-# 常见修改：加一个在 organize 之后运行的新任务时，仿照 analyze：放在 `if ended:` 下面，request_key 带上 dream_id 和 revision，
-#   再在 tasks.handlers 里注册处理函数；语音转写（rule 1）加在函数末尾的 AI integration point。
+# Scheduling is idempotent through request_key (dream ID and revision), so any caller may run this any number of times without repeating AI work.
 async def schedule_processing(connection, dream_id, run_after=None):
-    # ① 读出这条梦。内部函数，调用方已经按 user_id 检查过归属，这里只按 id 查。
+    # Callers have already checked ownership by user_id, so this looks up by id alone.
     rows = await connection.execute_fetchall("SELECT * FROM dreams WHERE id=?", (dream_id,))
-    # 梦已经被删除（单条删除或整本日记删除），没有东西要排。
     if not rows:
         return
     dream = rows[0]
-    # ② ready：有正文才能开始处理（语音输入在手机上就变成了正文，服务器不用等录音）。
+    # Dictation becomes text on the phone, so the server never waits for a recording.
     ready = bool(dream["text"])
     # Organization of this revision has ended when its output exists or its task failed for a reason other than a limit.
-    # ended：当前 revision 的整理已经结束。UNION ALL 合并两种情况，查到任意一行就算结束：
-    #   outputs 表里已经有这个 revision 的 organization 结果；或者这个 revision 的 organize 任务因额度以外的原因失败了。
-    #   execute_fetchall 返回行的列表，空列表在 Python 里是 False，所以 ended 可以直接当布尔值用。
     ended = await connection.execute_fetchall("SELECT 1 FROM outputs WHERE dream_id=? AND type='organization' AND dream_revision=? UNION ALL SELECT 1 FROM tasks WHERE request_key=? AND status='failed' AND error_code NOT IN ('cap_reached','ceiling_reached')", (dream_id, dream["revision"], f"organize:{dream_id}:{dream['revision']}"))
-    # ③ 用户允许 AI 分析才整理和分析。allow_analysis 对应 Dream Detail 的 AI use 里的 “Analysis” 开关；
-    #   “Keep out of AI processing” 会把所有开关一起关掉。
     if ready and dream["allow_analysis"]:
-        # 排 organize。key 是 organize:梦ID:revision，同一个 revision 只会有一个 organize 任务。
         await tasks.schedule(connection, "organize", f"organize:{dream_id}:{dream['revision']}", dream["user_id"], dream_id, None, dream["revision"])
         # Analysis waits until organization of this revision has ended, so it can use the summary and tags; a limit holds both back (rule 3).
-        # 整理结束后才排 analyze，分析时就能用上摘要和标签。organize 完成时会再调用一次本函数，那时 ended 为真，analyze 就排上了。
-        # key 末尾的 :initial 表示这是该 revision 自动做的第一次分析，和用户点 Update Analysis 产生的分析区分开。
+        # The :initial suffix tells the revision's automatic first analysis apart from one the user requests with Update Analysis.
         if ended:
             await tasks.schedule(connection, "analyze", f"analyze:{dream_id}:{dream['revision']}:initial", dream["user_id"], dream_id, None, dream["revision"])
     # Indexing follows organization, or starts at once when analysis is off and organization will not run (rule 4).
-    # ④ 用户允许 pattern（allow_patterns，对应 “Patterns and search” 开关）或允许历史参考（allow_history）才建向量。
-    #   向量要用上整理出的标签，所以等整理结束；如果关了分析，organize 永远不会跑，等下去就永远建不了，所以直接开始，搜索也能找到这条梦。
     if ready and (dream["allow_patterns"] or dream["allow_history"]) and (ended or not dream["allow_analysis"]):
-        # state = 梦ID:正文 revision:描述 revision。描述 revision 是 organization 结果自己的版本号，用户改了标签就加 1，
-        # key 跟着变，向量就会按改过的标签重建（description_revision 上面的注释）。
         state = f"{dream_id}:{dream['revision']}:{await description_revision(connection, dream)}"
-        # key 末尾再加 index_version()（嵌入模型名 + 维度）：换了嵌入模型，key 不同，所有梦都会重建向量。
-        # 只允许历史参考、不允许 pattern 时 key 再带 ":history"，和允许 pattern 时建的向量区分开。
+        # The key carries the embedding model and dimensions, so a model change rebuilds every vector; :history marks an index built without pattern consent.
         index_key = f"index_dream:{state}:{index_version()}" + (":history" if not dream["allow_patterns"] else "")
-        # run_after：最早什么时候执行。启动时补建向量会把每条梦错开一段时间，新写的梦不用排在整本日记后面。
+        # run_after lets the startup backfill stagger its dreams, so a new dream does not queue behind the whole journal.
         await tasks.schedule(connection, "index_dream", index_key, dream["user_id"], dream_id, None, dream["revision"], run_after)
-        # ⑤ 向量已经建好（同一个 key 的 index_dream 已经 completed），并且允许 pattern 和分析，就排 match_patterns，把这条梦的标签归入 pattern。
-        # 平时是 index_dream 完成时自己排 match_patterns（patterns.py 的 index_dream 末尾），key 和这里相同，不会重复；
-        # 这里补的是另一种情况：向量早就建好了，用户后来才打开分析，index_dream 不会再跑，只能在这里排上。
+        # index_dream schedules match_patterns itself on completion; this covers a vector built before the user turned analysis on, when index_dream will not run again.
         if dream["allow_patterns"] and dream["allow_analysis"] and await connection.execute_fetchall("SELECT 1 FROM tasks WHERE request_key=? AND status='completed'", (index_key,)):
             await tasks.schedule(connection, "match_patterns", f"match_patterns:{state}", dream["user_id"], dream_id, None, dream["revision"])
 

@@ -103,11 +103,11 @@ extension View {
 struct BottomBar: View {
     @Environment(AppModel.self) private var app
     var body: some View {
-        let addsNote = app.tab == .notes && !app.showingHome //// 当前在 Life notes 页（不是 Home）
+        let addsNote = app.tab == .notes && !app.showingHome
         HStack(alignment: .top, spacing: 0) {
             item("Journal", "list.bullet.rectangle.portrait", .journal)
             item("Pattern", "lightbulb", .patterns)
-            Button {                 //第 2 个值：当前在 Pattern 页（不是 Home）
+            Button {
                 switch (addsNote, app.tab == .patterns && !app.showingHome) {
                 case (true, _): app.newNote = EntryRoute(id: newID())
                 case (_, true): app.newPattern = true
@@ -142,7 +142,7 @@ struct BottomBar: View {
     }
     private func item(_ title: String, _ icon: String, _ tab: AppTab) -> some View {
         let active = app.tab == tab && !app.showingHome
-        return Button { app.tab = tab; app.showingHome = false } label: {
+        return Button { app.visit(tab) } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 22)).frame(height: 32)
                 Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.6)

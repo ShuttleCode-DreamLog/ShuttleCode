@@ -169,130 +169,76 @@ async def get_dream(request):
     return json_response({'dream': value})
 
 
-# 【代码评审速查】save_dream：PUT /v1/dreams/{dream_id}（路由在 main.py），新建或更新一条梦，App 所有保存梦的路径最后都到这里
-#   （iOS 的 DreamModel.save → APIClient.saveDream）。
-# 步骤：① 认证身份、检查 ID 和请求体 → ② 不用查数据库的格式检查 → ③ 开写事务，读出这条梦（只读自己的）
-#      → ④ 检查来源、正文、长度 → ⑤ 算出最终的标题、心情，判断正文是否改了 → ⑥ 正文改了就核对 revision，旧版本返回 409
-#      → ⑦ 什么都没变就不写 → ⑧ upsert 写入 → ⑨ 让依赖旧内容的 AI 结果失效 → ⑩ 安排 AI 任务 → ⑪ 保存标签 → ⑫ 读回并返回，提交后唤醒 worker。
-# 对应验收标准：
-#  - “Bearer identity controls every journal route. Another user's entry ID grants no access”（①③⑧ 都按 user_id 限定）；
-#  - “Atomic saves preserve entry IDs; text revisions prevent stale edits from overwriting stored text”（⑥⑧）；
-#  - “Saving a text dream schedules organize for each new text revision; title, mood and date changes schedule nothing”（⑩）；
-#  - 只多了末尾空白不算修改：App 会原样发回服务器存的文本，这里 ⑦ 判断为没变，不产生新 revision。
-# 设计理由：
-#  - 用 PUT + 手机生成的 UUID，而不是 POST 让服务器起 ID：断网后重发同一个请求，结果还是同一条梦，不会出现重复记录。
-#  - 乐观并发只管正文：正文才是用户花力气写的，改正文必须基于最新 revision；标题、心情、日期改了直接覆盖，不算冲突。
-#  - 整个读 → 检查 → 写 → 失效 → 排任务都在同一个事务里：db.tx() 用全局锁加 BEGIN IMMEDIATE，同一时间只有一个写事务，
-#    两个并发保存不可能都通过 revision 检查；中途任何一步 raise，整个事务回滚，不会只写了一半。
-#  - upsert（ON CONFLICT DO UPDATE）而不是 DELETE + INSERT：一条语句原子完成，梦的 ID、created_at 和关联的记录都保留（项目规则）。
-# 常见修改：给梦加一个可编辑字段时，DreamSave 加字段 → ⑤ 算出最终值 → ⑦ 的 unchanged 里加比较 → ⑧ 的 INSERT 列、VALUES 和
-#   DO UPDATE SET 都加上 → 想清楚它变了要不要像 ⑨ 那样让分析失效。
+# The phone names the dream with PUT and its own UUID, so a request resent after a dropped connection is the same dream, never a duplicate.
 async def save_dream(request):
-    # ① resolve_user 从 Authorization: Bearer <user_id> 取出身份，缺失或格式不对就返回 401；只信这个头，不信请求体里的任何 owner 字段。
     identity = await resolve_user(request)
-    # 梦的 ID 来自 URL 路径，必须是小写 UUID（由手机生成），否则 400。
     dream_id = check_id(request.path_params['dream_id'])
-    # read_body：检查大小上限和 Content-Type，再用 msgspec 按 DreamSave 的类型解码；字段缺失或类型不对就 400。
     body = await read_body(request, DreamSave)
-    # ② 这几项检查不需要读数据库，放在事务外面先做：不合法的请求不用占着写锁。
-    # 日期必须是真实存在的 YYYY-MM-DD。
+    # Checks that need no database run before the transaction, so an invalid request never holds the write lock.
     check_date(body.dream_date)
     if body.base_revision < 0:
         raise RequestError(400, 'invalid_request', 'Base revision cannot be negative.')
-    # msgspec.UNSET 表示请求里根本没有这个字段，和传了 null（None）不同：UNSET 是“不改”，None 是“清空”。
-    # 所以这里只在真的传了一个心情值时才检查它是不是支持的心情。
     if body.mood is not msgspec.UNSET and body.mood is not None and body.mood not in MOODS:
         raise RequestError(400, 'invalid_request', 'Mood is not supported.')
-    # len() 数的是 Unicode 码点，App 用 unicodeScalars.count 数，两边一致。
+    # len() counts code points, matching the app's unicodeScalars.count.
     if body.title is not msgspec.UNSET and body.title is not None and len(body.title) > config.LIMITS['max_title_chars']:
         raise RequestError(413, 'too_large', 'Title is too long.')
-    # ③ 开写事务。之后的所有读写要么一起提交，要么在任何 raise 时一起回滚。
     async with db.tx() as connection:
-        # 按 id 加 user_id 一起查：别人的梦就算 ID 对上了也查不到，stored 是 None。
         rows = await connection.execute_fetchall('SELECT * FROM dreams WHERE id=? AND user_id=?', (dream_id, identity))
         stored = rows[0] if rows else None
-        # 手机说这条梦以前存过（base_revision > 0），服务器上却没有：它已经在别处被删除了。
-        # 返回 404 而不是悄悄重新创建，App 收到后标记 missing，让用户选择另存为新梦或放弃。
+        # A dream the phone saved before (base_revision > 0) that is gone was deleted elsewhere: 404 rather than a silent recreation, so the app can mark it missing.
         if stored is None and body.base_revision > 0:
             raise RequestError(404, 'not_found', 'Journal entry not found.')
-        # ④ 来源（文字 / 语音）只在新建时由请求决定，之后一直用存着的值，不能中途改。
+        # The source is fixed at creation; a later save cannot change it.
         source = stored['source'] if stored else body.source
         if source not in ('text', 'voice'):
             raise RequestError(400, 'invalid_request', 'Source is required and must be text or voice.')
-        # 文字梦不能是空的；语音梦可以先没有文字，等录音转写。
+        # A voice dream may start without text, awaiting transcription.
         if source == 'text' and not body.text.strip():
             raise RequestError(400, 'invalid_request', 'Write some text before saving.')
-        # 超过上限，并且是新建或者比原来更长，才拒绝：上限调低之前存的长梦仍然可以编辑、缩短。App 的 save() 用同样的规则。
+        # Only a new or longer text over the limit is rejected, so a long dream stored before the limit was lowered can still be edited and shortened; the app's save() applies the same rule.
         if len(body.text) > config.LIMITS['max_dream_chars'] and (stored is None or len(body.text) > len(stored['text'])):
             raise RequestError(413, 'too_large', 'Journal text is too long.')
-        # ⑤ 算出最终要存的标题，嵌套的条件表达式从左往右读：
-        #   没传标题（UNSET）→ 保留原来的标题（新梦就是 None）；
-        #   传了 null → None，清空；
-        #   传了字符串 → 去掉首尾空白，结果为空就存 None，之后由 organize 让 AI 起标题。
         title = (stored['title'] if stored else None) if body.title is msgspec.UNSET else (body.title.strip() or None) if body.title is not None else None
-        # 心情同理：没传就保留，传了（包括 null）就用传来的值。
         mood = (stored['mood'] if stored else None) if body.mood is msgspec.UNSET else body.mood
-        # 只有已存在的梦才有“正文改了”这回事；新梦不算 text_changed，它走 stored is None 的分支。
         text_changed = stored is not None and body.text != stored['text']
-        # ⑥ 乐观并发：改了正文，就要求手机编辑时基于的 revision 等于服务器当前的 revision。
-        # 不相等说明手机拿的是旧版本，直接覆盖会丢掉别人（或自己另一次）的修改，返回 409 并带上当前 revision，
-        # App 显示冲突卡片让用户选择。正文没改（只改标题、心情、日期）就不检查。
+        # Only a text change needs the phone's base revision to match: a stale edit must not overwrite the stored text, while title, mood and date overwrite without conflict.
         if text_changed and body.base_revision != stored['revision']:
             raise RequestError(409, 'revision_conflict', 'This entry changed. Reload it before saving your text.', current_revision=stored['revision'])
-        # ⑦ 正文、标题、心情、日期都和存的一样，就什么都不写：不改 updated_at，不加 revision，不排 AI 任务。
         unchanged = stored is not None and all((body.text == stored['text'], title == stored['title'], mood == stored['mood'], body.dream_date == stored['dream_date']))
         if not unchanged:
-            # ⑧ revision：新梦从 1 开始；已有的梦只在正文改了时加 1（int(True) 是 1），标题、心情、日期不影响它。
             revision = stored['revision'] + int(text_changed) if stored else 1
-            # 毫秒时间戳，App 按 millisecondsSince1970 解码。
             timestamp = config.now()
-            # AI 开关只在新建时从请求取（没传就全部默认打开）；已有的梦保留存着的值，改开关走另一个路由 save_permissions。
+            # Permissions come from the request only at creation; save_permissions changes them later.
             permissions = body.permissions or Permissions()
-            # 生成器表达式按 PERMISSIONS 的顺序取出 6 个开关，存成 0/1，下面用 *values 展开成 6 个 SQL 参数。
             values = tuple(stored[f'allow_{key}'] if stored else int(getattr(permissions, key)) for key in PERMISSIONS)
             # The editor sends back the title it showed, so only a different title is the user's own.
-            # title_generated：标题是不是 AI 起的。编辑器会把显示的标题原样发回来，所以标题没变并且原来就是 AI 起的，才保持 1；
-            # 用户改成了别的标题，就变成 0，以后 organize 不会再改它。新梦是 0，标题为空时 organize 起的标题会把它设成 1。
             generated = int(stored is not None and title == stored['title'] and bool(stored['title_generated']))
-            # upsert：没有这条梦就插入；已有就只更新 DO UPDATE SET 列出的字段。
-            # source、AI 开关、created_at 不在更新列表里，所以这个路由永远不会改它们。
-            # WHERE dreams.user_id=excluded.user_id：如果这个 ID 已经属于别的用户（上面的 SELECT 查不到，stored 是 None），
-            # 冲突后不做任何更新；接着 owned_dream 找不到自己的梦，raise 404，整个事务回滚。所以猜到别人的梦 ID 也改不了它。
+            # WHERE dreams.user_id=excluded.user_id: an ID owned by another user updates nothing, owned_dream then raises 404 and the transaction rolls back, so guessing another user's dream ID cannot change it.
             await connection.execute('''INSERT INTO dreams(id,user_id,text,revision,dream_date,title,title_generated,mood,source,allow_transcription,allow_analysis,allow_discussion,allow_history,allow_patterns,allow_visuals,created_at,updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(id) DO UPDATE SET text=excluded.text,revision=excluded.revision,dream_date=excluded.dream_date,title=excluded.title,title_generated=excluded.title_generated,mood=excluded.mood,updated_at=excluded.updated_at
                 WHERE dreams.user_id=excluded.user_id''', (dream_id, identity, body.text, revision, body.dream_date, title, generated, mood, source, *values, stored['created_at'] if stored else timestamp, timestamp))
-            # ⑨ 正文改了：这条梦的摘要、分析都过期（outdated），讨论标成 stale，引用过它的其他分析也过期，
-            # 并把它移出 pattern、安排 pattern 刷新（records.dream_text_changed）。
             if text_changed:
                 await records.dream_text_changed(connection, dream_id)
-            # 心情或日期改了：分析当时用到了心情和日期，所以这条梦的分析过期、讨论 stale；
-            # 日期改了还要让引用这条梦的其他分析过期，它们当时也用到了这个日期。
             if stored is not None and (mood != stored['mood'] or body.dream_date != stored['dream_date']):
                 # The analysis was given the mood and the date; other dreams' analyses were given this date (wiki 4.5.4).
                 await connection.execute("UPDATE outputs SET status='outdated' WHERE dream_id=? AND type='analysis'", (dream_id,))
                 await connection.execute("UPDATE messages SET state='stale' WHERE dream_id=?", (dream_id,))
                 if body.dream_date != stored['dream_date']:
                     await records.source_changed(connection, 'dream', dream_id)
-            # ⑩ 新梦或正文改了，才安排 AI 任务（organize → analyze / index_dream …，见 records.schedule_processing）。
-            # 只改标题、心情、日期不排任务，不花 Vertex 额度。任务和这次写入在同一个事务里，要么一起提交，要么一起回滚。
+            # Only a new dream or a text change schedules AI work; title, mood and date changes spend no Vertex quota.
             if stored is None or text_changed:
                 await records.schedule_processing(connection, dream_id)
-        # ⑪ 传了 tag_ids 才改这条梦的手动标签（标签库里的标签）。放在 if not unchanged 外面：其他都没变、只改了标签时，标签也要存上。
-        # set_dream_tags 会检查每个标签都属于这个用户，有一个不是就 404，整个事务回滚。
+        # Outside the unchanged check: a save that changes only the tags must still store them.
         if body.tag_ids is not msgspec.UNSET:
             await tag_library.set_dream_tags(connection, identity, dream_id, body.tag_ids)
-        # ⑫ 按 id 加 user_id 读回刚写的梦，和上面的 SELECT 用同一个连接，所以能看到这次事务里还没提交的修改。
-        # 读不到就 404：比如上面 upsert 因为 ID 属于别的用户而什么都没做。
         result = await owned_dream(identity, dream_id)
         # AI integration point: enqueue revision-keyed dream processing here in this transaction.
         # This is where the future worker will call the provider API after commit, with owner/permission checks.
-        # dream_body 转成 API 返回的 JSON 结构，带上任务状态、整理结果（摘要、标签）和手动标签。
         value = await dream_body(result)
-    # 事务已经提交（离开了 async with），再叫醒后台 worker 马上领取新排的任务，不用等它的下一次定时检查。
-    # 必须在提交之后：提交之前叫醒，worker 读不到还没提交的任务。
+    # Wake the worker only after the commit, or it reads before the new task is visible.
     tasks.wake.set()
-    # 新建返回 201 Created，更新返回 200 OK。
     return json_response({'dream': value}, 200 if stored else 201)
 
 
