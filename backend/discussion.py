@@ -10,7 +10,7 @@ import tasks
 from analysis import memory_body, notes_of, owned, select_context, zone_of
 from web import RequestError, check_id, json_response, read_body, resolve_user
 
-DISCUSS_VERSION = 'discuss-5'
+DISCUSS_VERSION = 'discuss-6'
 FACT_VERSION = 'fact-1'
 FACT_INSTRUCTION = ('Write one sentence, in the first person and in the language of the user\'s message, that states the fact about the user\'s real life '
                     'which their message to a dream discussion reveals, so they can keep it as a life note. At most 200 characters. '
@@ -37,7 +37,7 @@ DISCUSS_INSTRUCTION = ('You are a warm, curious companion talking with someone a
                        'Answer in the language of the account. '
                        'If the user writes that they are in danger or may harm themselves, say plainly that DreamLog cannot help with that, encourage them to contact local emergency services or someone they trust, and do not continue the reflection. '
                        'Begin the reply with one line: "OFFER: remember_in_profile" only when the user\'s message recounts something that really happened or is happening in their waking life, stated as fact and new, '
-                       'not already in the life notes supplied: a recent event, a change in their situation, a person or habit they describe. A question, a wish, a guess, a feeling about the dream or a comment on your reply is not such an account. '
+                       'not already in the life notes supplied: a recent event, a change in their situation, a person or habit they describe. It counts even when it concerns a person, animal or place that also appears in the dream, such as a loss, a death or a move they tell you about. A question, a wish, a guess, a feeling about the dream or a comment on your reply is not such an account. '
                        '"OFFER: add_to_dream" only when it adds a detail they remember from inside the dream and says nothing about their waking life; '
                        'and "OFFER: none" otherwise; when the sentence about danger applies, always "OFFER: none".')
 
