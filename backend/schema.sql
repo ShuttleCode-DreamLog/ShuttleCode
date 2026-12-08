@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS dreams (
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    type TEXT NOT NULL CHECK(type IN ('organize','analyze','index_dream','match_patterns','refresh_findings','generate_image','generate_video','title_note')),
+    type TEXT NOT NULL CHECK(type IN ('organize','analyze','index_dream','match_patterns','refresh_findings','generate_image','generate_video','title_note','retag')),
     request_key TEXT NOT NULL UNIQUE,
     dream_id TEXT REFERENCES dreams(id) ON DELETE CASCADE,
     subject_id TEXT,

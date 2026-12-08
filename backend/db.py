@@ -71,14 +71,15 @@ async def open_database(path):
             await rwdb.execute(f"PRAGMA {setting}")
         version = (await rwdb.execute_fetchall("PRAGMA user_version"))[0][0]
         exists = await rwdb.execute_fetchall("SELECT 1 FROM sqlite_master WHERE name='users'")
-        if (version or exists) and version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, config.SCHEMA_VERSION):
+        if (version or exists) and version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, config.SCHEMA_VERSION):
             raise RuntimeError(f"Schema version {version}; expected {config.SCHEMA_VERSION}")
         # Additive upgrades preserve journals, profiles and notes from earlier versions.
         schema = Path(__file__).with_name("schema.sql").read_text()
         # Version 10 adds the title_note task type. SQLite cannot widen a CHECK in place, so an earlier tasks table is set aside,
         # without the indexes that would follow it, and copied into the one schema.sql creates, in the same transaction.
+        # Version 16 widens it the same way for retag (8 December 2026).
         tasks_table = await rwdb.execute_fetchall("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'")
-        widen = bool(tasks_table) and "'title_note'" not in tasks_table[0][0]
+        widen = bool(tasks_table) and "'retag'" not in tasks_table[0][0]
         before = "ALTER TABLE tasks RENAME TO tasks_before_10;\nDROP INDEX IF EXISTS tasks_index_2;\nDROP INDEX IF EXISTS tasks_index_3;\nDROP INDEX IF EXISTS tasks_index_4;" if widen else ""
         after = "INSERT INTO tasks SELECT * FROM tasks_before_10;\nDROP TABLE tasks_before_10;" if widen else ""
         await rwdb.executescript(f"BEGIN IMMEDIATE;\n{before}\n{schema}\n{after}\nPRAGMA user_version={config.SCHEMA_VERSION};\nCOMMIT;")

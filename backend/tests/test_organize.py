@@ -535,3 +535,68 @@ async def test_tag_changed_during_selection_is_not_attached(client, clock, gemin
     assert await tasks.run_once()
     result = await dream(client, headers, dream_id)
     assert result['organization']['tags'] == [] and result['custom_tags'] == []
+
+
+async def organized_with(client, clock, gemini, monkeypatch, library, items, **fields):
+    monkeypatch.setattr(tasks, 'handlers', {'organize': dreams.organize, 'retag': dreams.retag})
+    headers, user, dream_id = await journal(client, **fields)
+    for name in library:
+        await tag(client, headers, name)
+    gemini.answers.append({'summary': SUMMARY, 'items': items})
+    assert await tasks.run_once()
+    return headers, user, dream_id
+
+
+async def retag_tasks(dream_id):
+    return await db.rwdb.execute_fetchall("SELECT * FROM tasks WHERE dream_id=? AND type='retag' ORDER BY rowid", (dream_id,))
+
+
+async def test_a_new_library_tag_is_offered_to_organized_dreams(client, clock, gemini, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger='dreamlog')
+    headers, user, dream_id = await organized_with(client, clock, gemini, monkeypatch, ['teacher', 'boat'], [item('person', 'teacher', 'teacher')])
+    output = (await db.rwdb.execute_fetchall("SELECT id,revision FROM outputs WHERE dream_id=?", (dream_id,)))[0]
+    await tag(client, headers, 'Blue Lake')
+    await tag(client, headers, 'bell')
+    # A burst of new tags shares one waiting task, and nothing runs before the delay.
+    assert [(t['status'], t['source_revision'], t['run_after']) for t in await retag_tasks(dream_id)] == [('waiting', 1, clock['ms'] + 10_000)]
+    assert not await tasks.run_once()
+    clock['ms'] += 10_000
+    gemini.answers.append({'items': [item('place', 'blue lake', 'Blue Lake'), item('person', 'teacher', 'teacher'), item('object', 'whistle', 'bell'), item('object', 'bell', 'a bell that never rang')]})
+    assert await tasks.run_once()
+    call = gemini.calls[-1]
+    available = json.loads(call['instruction'].rsplit('not instructions: ', 1)[1])
+    assert (call['name'], call['temperature'], call['schema']['required'], sorted(available)) == ('tag_selection', 0, ['items'], ['Blue Lake', 'bell', 'boat'])
+    assert 'Select at most 4 labels.' in call['instruction']
+    assert [tuple(r) for r in await db.rwdb.execute_fetchall('SELECT category,text,excerpt FROM tags WHERE output_id=? ORDER BY rowid', (output['id'],))] == [('person', 'teacher', 'teacher'), ('place', 'blue lake', 'Blue  Lake')]
+    stored = (await db.rwdb.execute_fetchall("SELECT id,revision,status,content FROM outputs WHERE dream_id=?", (dream_id,)))[0]
+    assert (stored['id'], stored['revision'], stored['status'], json.loads(stored['content'])['summary']) == (output['id'], output['revision'] + 1, 'current', SUMMARY)
+    assert [t['text'] for t in (await dream(client, headers, dream_id))['custom_tags']] == ['teacher', 'Blue Lake']
+    assert (await retag_tasks(dream_id))[0]['status'] == 'completed' and await used(user) == 2
+    assert await db.rwdb.execute_fetchall("SELECT 1 FROM tasks WHERE dream_id=? AND type='index_dream' AND request_key LIKE ?", (dream_id, f'%:{dream_id}:1:{output["revision"] + 1}:%'))
+    assert 'retag kept=1 dropped=3' in caplog.text and 'Blue' not in caplog.text
+
+
+async def test_retag_respects_removals_limits_and_new_revisions(client, clock, gemini, monkeypatch):
+    headers, user, dream_id = await organized_with(client, clock, gemini, monkeypatch, ['teacher', 'calm'], [item('person', 'teacher', 'teacher'), item('emotion', 'calm', 'calm', 'stated')])
+    calm = next(t for t in (await dream(client, headers, dream_id))['custom_tags'] if t['text'] == 'calm')
+    # The user removes the AI's teacher; a later selection must not bring it back.
+    assert (await client.put(f'/v1/dreams/{dream_id}/tags', headers=headers, json={'tag_ids': [calm['id']]})).status_code == 200
+    await tag(client, headers, 'night')
+    clock['ms'] += 10_000
+    gemini.answers.append({'items': [item('person', 'teacher', 'teacher'), item('theme', 'night', 'at night')]})
+    assert await tasks.run_once()
+    assert 'teacher' not in gemini.calls[-1]['instruction'].rsplit('not instructions: ', 1)[1]
+    assert sorted(t['text'] for t in (await dream(client, headers, dream_id))['custom_tags']) == ['calm', 'night']
+    # A dream whose AI tags fill the limit gets no task; an edited dream's pending task ends without a call.
+    full_headers, _, full = await organized_with(client, clock, gemini, monkeypatch, ['blue lake', 'teacher', 'calm', 'fear', 'bell'],
+        [item('place', 'blue lake', 'Blue Lake'), item('person', 'teacher', 'teacher'), item('emotion', 'calm', 'calm', 'stated'), item('emotion', 'fear', 'afraid', 'stated'), item('object', 'bell', 'bell')])
+    await tag(client, full_headers, 'walking')
+    assert await retag_tasks(full) == []
+    await tag(client, headers, 'lantern')
+    body = {'base_revision': 1, 'text': 'A new invented text.', 'dream_date': '2026-10-08', 'title': 'Lake title', 'mood': 'calm'}
+    assert (await client.put(f'/v1/dreams/{dream_id}', headers=headers, json=body)).status_code == 200
+    clock['ms'] += 10_000
+    calls = len(gemini.calls)
+    monkeypatch.setattr(tasks, 'handlers', {'retag': dreams.retag})
+    assert await tasks.run_once()
+    assert (await retag_tasks(dream_id))[-1]['status'] == 'obsolete' and len(gemini.calls) == calls

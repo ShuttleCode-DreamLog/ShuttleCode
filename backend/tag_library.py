@@ -8,6 +8,7 @@ import config
 import db
 import providers
 import records
+import tasks
 from web import RequestError, check_id, json_response, read_body, resolve_user
 
 COLORS = ('sage', 'blue', 'rose', 'amber', 'violet', 'teal')
@@ -69,6 +70,16 @@ async def set_dream_tags(connection, identity, dream_id, ids):
     await connection.executemany('INSERT INTO dream_user_tags(dream_id,tag_id,user_id) VALUES(?,?,?) ON CONFLICT(dream_id,tag_id) DO NOTHING', [(dream_id, tag_id, identity) for tag_id in ids])
 
 
+async def schedule_retags(connection, identity, tag_id):
+    # Only organized dreams need it: organize reads the library when it runs. A dream already waiting reads the library
+    # then, and the delay lets a burst of new tags share one call per dream.
+    rows = await connection.execute_fetchall("""SELECT d.id,d.revision FROM dreams d JOIN outputs o ON o.dream_id=d.id AND o.type='organization' AND o.dream_revision=d.revision AND o.status='current'
+        WHERE d.user_id=? AND d.allow_analysis=1 AND (SELECT count(*) FROM tags WHERE output_id=o.id)<?
+        AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.dream_id=d.id AND t.type='retag' AND t.status='waiting')""", (identity, config.AUTO_TAG_LIMIT))
+    for row in rows:
+        await tasks.schedule(connection, 'retag', f"retag:{row['id']}:{row['revision']}:{tag_id}", identity, row['id'], None, row['revision'], config.now() + 10_000)
+
+
 async def list_library(request):
     identity = await resolve_user(request)
     async with db.tx() as connection:
@@ -88,6 +99,7 @@ async def create_tag(request):
         tag_id = str(uuid4())
         color = COLORS[int(tag_id.replace('-', '')[:8], 16) % len(COLORS)]
         await connection.execute('INSERT INTO user_tags(id,user_id,text,label_key,color,created_at) VALUES(?,?,?,?,?,?)', (tag_id, identity, text, key, color, config.now()))
+        await schedule_retags(connection, identity, tag_id)
     return json_response({'tag': {'id': tag_id, 'text': text, 'color': color}}, 201)
 
 
