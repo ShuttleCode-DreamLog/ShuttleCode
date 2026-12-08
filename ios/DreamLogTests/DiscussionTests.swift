@@ -70,7 +70,7 @@ extension FoundationTests {
         let model = DiscussionModel(dreamId: newID())
         enqueue([(200, conversationJSON([messageJSON("u1", seq: 1, role: "user", text: "Hi", state: "stale"), messageJSON("a1", seq: 2, role: "assistant", text: "Hello", state: "stale", replyTo: "u1", offer: "add_to_dream"), messageJSON("u2", seq: 3, role: "user", text: "Again", state: "stale")]))])
         await model.load(app)
-        #expect(model.pending == nil && model.replyRemoved && model.offer == nil && !model.canRestart)
+        #expect(model.pending == nil && model.replyRemoved && model.offer == nil && model.canRestart)
         // Remember in profile opens a new note with the message text and no event date; the save is the editor's own.
         let note = NoteEditorModel(id: newID(), newEntry: true, text: "Moved flats last week.")
         #expect(note.value.text == "Moved flats last week." && note.value.eventDate == nil && note.value.eventPrecision == .unknown && note.isEditing)

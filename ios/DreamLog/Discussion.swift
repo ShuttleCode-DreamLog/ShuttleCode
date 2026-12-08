@@ -21,7 +21,7 @@ final class DiscussionModel {
     init(dreamId: String) { self.dreamId = dreamId }
     var turnInProgress: Bool { pending?.state == .sending }
     var discussionOff: Bool { turnError?.code == "not_permitted" }
-    var canRestart: Bool { !turnInProgress && !isRestarting && conversation?.messages.contains { $0.state == .ok } == true }
+    var canRestart: Bool { !turnInProgress && !isRestarting && conversation?.messages.isEmpty == false }
     // A last message the user wrote whose reply was removed or never sent after a restart cannot be requested again (discussion logic 1).
     var replyRemoved: Bool { conversation?.messages.last.map { $0.role == .user && $0.state == .stale } ?? false }
     private func current(_ app: AppModel) -> Bool { epoch == app.journalEpoch && !app.deleting && app.noticeSeen }
@@ -193,7 +193,7 @@ struct DiscussionView: View {
         .reloadable { await model.load(app) }
         .onChange(of: app.refreshes) { Task { await model.load(app) } }
         .onDisappear { model.cancel() }
-        .confirmationDialog("Earlier messages stay on this screen and are no longer sent to the AI service.", isPresented: $confirmingRestart, titleVisibility: .visible) {
+        .confirmationDialog("Every message in this discussion is deleted. This cannot be undone.", isPresented: $confirmingRestart, titleVisibility: .visible) {
             Button("Start afresh") { Task { await model.restart(app) } }
         }
         .sheet(isPresented: $choosingNote) {

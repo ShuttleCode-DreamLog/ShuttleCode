@@ -113,7 +113,8 @@ async def restart_conversation(request):
     dream_id = check_id(request.path_params['dream_id'])
     async with db.tx() as connection:
         dream = await owned(connection, identity, dream_id)
-        await connection.execute("UPDATE messages SET state='stale' WHERE dream_id=? AND state='ok'", (dream_id,))
+        # Starting afresh empties the discussion; sources and replies cascade, and a turn still writing finds its message gone and saves nothing.
+        await connection.execute('DELETE FROM messages WHERE dream_id=?', (dream_id,))
         value = await conversation_value(connection, dream)
     return json_response({'conversation': value})
 

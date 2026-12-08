@@ -170,7 +170,9 @@ async def test_thread_shape_and_restart(client, chat, monkeypatch):
     assert 'An analysis exists but is not available to you in this turn.' in chat.calls[-1]['instruction']
     usage = (await client.get('/v1/me', headers=headers)).json()['usage']
     response = await client.post(f'/v1/dreams/{dream_id}/conversation/restart', headers=headers)
-    assert response.status_code == 200 and all(message['state'] == 'stale' for message in response.json()['conversation']['messages'])
+    assert response.status_code == 200 and response.json()['conversation']['messages'] == []
+    assert not await db.rwdb.execute_fetchall('SELECT 1 FROM messages WHERE dream_id=?', (dream_id,))
+    assert not await db.rwdb.execute_fetchall('SELECT 1 FROM sources WHERE message_id IS NOT NULL AND user_id=?', (user,))
     assert (await client.get('/v1/me', headers=headers)).json()['usage'] == usage
     _, _, empty = await journal(client, headers=headers)
     assert (await client.post(f'/v1/dreams/{empty}/conversation/restart', headers=headers)).status_code == 200
@@ -336,6 +338,6 @@ async def test_fact_is_written_once_from_the_message_and_allowed_notes(client, c
     chat.replies.append('OFFER: remember_in_profile\nA new job is a big change.')
     _, job = await ask(client, headers, dream_id, 'I started a new job.')
     assert (await write(job)).status_code == 200 and 'pottery' not in calls[-1]
-    # A restarted discussion offers nothing.
+    # A restarted discussion has no messages left to write a fact for.
     await client.post(f'/v1/dreams/{dream_id}/conversation/restart', headers=headers)
-    assert (await write(job)).status_code == 409
+    assert (await write(job)).status_code == 404
