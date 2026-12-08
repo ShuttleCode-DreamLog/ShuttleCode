@@ -109,15 +109,17 @@ final class EditorTests: XCTestCase {
         let editing = { (text.value(forKey: "hasKeyboardFocus") as? Bool) == true }
         text.tap(); text.typeText("Keyboard check")
         XCTAssertTrue(editing())
-        app.staticTexts["What do you remember?"].tap()
+        // The character count under the text box is the nearest text outside any input.
+        app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'characters'")).firstMatch.tap()
         XCTAssertFalse(editing())
         // A tap inside the text keeps editing rather than putting the keyboard away again.
         text.tap()
         XCTAssertTrue(editing())
         text.typeText(" again")
         XCTAssertTrue(editing())
-        app.buttons["Discard draft"].tap()
-        app.buttons["Delete entry"].tap()
+        // The editor's trash is gone (8 December 2026); Cancel's Discard drops the draft and closes the editor.
+        app.buttons["cancelJournal"].tap()
+        app.buttons["Discard"].tap()
         XCTAssertTrue(app.buttons["tab_add"].waitForExistence(timeout: 5))
     }
 }

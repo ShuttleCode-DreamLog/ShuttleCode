@@ -8,7 +8,6 @@ struct DreamEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: DreamModel
-    @State private var confirmingDelete = false
     @State private var confirmingDiscard = false
     @State private var confirmingClose = false
     private var dictation: Dictation { app.dictation }
@@ -53,9 +52,6 @@ struct DreamEditorView: View {
         .overlay { if dictation.phase != .idle { RecordingOverlay(zone: cancelZone(above: micFrame), cancelling: cancelling, text: nil) } }
         .coordinateSpace(name: recordingSpace)
         .disabled(model.isSending)
-        .confirmationDialog("Delete this journal entry and any draft on this phone? This cannot be undone.", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete entry", role: .destructive) { Task { await dictation.cancel(); await model.delete(app); if model.deleted { dismiss() } } }
-        }
         .confirmationDialog("Revert changes to this journal entry?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Revert changes", role: .destructive) { Task { await model.revert(app) } }
         }
@@ -96,12 +92,8 @@ struct DreamEditorView: View {
             Header(title) {
                 BackButton { Task { await dictation.finish(); if await model.close(app) { dismiss() } } }
             } trailing: {
-                if model.isSending { ProgressView() } else if !presented, let draft = model.draft {
-                    // Over a dream's screen, Delete Dream stays on that screen (EGMUIUX S03).
-                    Button { confirmingDelete = true } label: { Image(systemName: "trash").font(.system(size: 20)).foregroundStyle(Color.danger) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(draft.baseRevision == 0 && !draft.unconfirmed && model.dream == nil ? "Discard draft" : "Delete journal entry")
-                }
+                // No trash here (8 December 2026): Cancel's Discard drops a draft, and Delete Dream stays on the dream's screen.
+                if model.isSending { ProgressView() }
             }
         } else {
             Header(title) {
@@ -112,9 +104,8 @@ struct DreamEditorView: View {
 
     // Every input goes through `model.change`, never a direct `$model.draft` binding, so each keystroke is marked unsent and written
     // to SQLite before anything else happens.
+    // The prototype's eyebrow and heading above the title box were dropped (8 December 2026): the page's header names the dream.
     @ViewBuilder private func capture(_ draft: Draft) -> some View {
-        Eyebrow("Capture before it fades")
-        Text("What do you remember?").font(.display)
         TextField("Title (optional)", text: Binding(get: { model.draft?.title ?? "" }, set: { value in
             model.change(app) { $0.title = value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value }
         }))

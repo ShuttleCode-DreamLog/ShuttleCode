@@ -64,7 +64,7 @@ struct HomeView: View {
         let listening = dictation.phase == .listening
         // A wide pill rather than a disc (user's choice, 6 December 2026): it covers less of the Garden above it.
         return VStack(spacing: 8) {
-            Text(cancelling ? "Release to cancel" : listening ? "Listening…" : dictation.phase == .preparing ? "Preparing voice input…" : "Record Your Dream")
+            Text(cancelling ? "Release to cancel" : listening ? "Listening…" : dictation.phase == .preparing ? "Preparing voice input…" : "Hold To Record")
                 .font(.body.weight(.semibold)).foregroundStyle(listening ? .white : Color.ink)
                 .frame(maxWidth: .infinity).frame(height: 52)
                 .background(cancelling ? Color.danger : listening ? Color.sage : Color.white, in: Capsule())
@@ -80,7 +80,7 @@ struct HomeView: View {
                     heard = ""
                     if !text.isEmpty { app.newDream = EntryRoute(id: newID(), text: text) }
                 })
-                .accessibilityLabel("Record your dream").accessibilityHint("Hold to talk, let go to keep it, slide up to cancel").accessibilityIdentifier("recordDream")
+                .accessibilityLabel("Hold to record").accessibilityHint("Hold to talk, let go to keep it, slide up to cancel").accessibilityIdentifier("recordDream")
             if let error = dictation.error { Text(error).font(.caption).foregroundStyle(Color.danger).multilineTextAlignment(.center) }
         }
         .frame(maxWidth: .infinity)

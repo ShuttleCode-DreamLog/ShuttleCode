@@ -45,8 +45,9 @@ extension View {
                 Color.card
                     .overlay {
                         if let visualId {
-                            DreamPreviewImage(dreamId: dreamId, visualId: visualId)
-                            LinearGradient(colors: [Color.card.opacity(0.22), Color.card.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                            // The image is a backdrop: faded and veiled so the card's text stays readable on it (8 December 2026).
+                            DreamPreviewImage(dreamId: dreamId, visualId: visualId).opacity(0.7)
+                            LinearGradient(colors: [Color.card.opacity(0.4), Color.card.opacity(0.8)], startPoint: .top, endPoint: .bottom)
                         }
                     }
             }
