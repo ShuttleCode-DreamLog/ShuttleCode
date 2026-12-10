@@ -10,7 +10,7 @@
 
 [video]: https://youtu.be/pLRb9Q6skvM
 [wiki]: https://github.com/ShuttleCode-DreamLog/ShuttleCode/wiki
-[agile]: https://github.com/orgs/ShuttleCode-DreamLog/projects
+[agile]: https://trello.com/b/cxQWQ9NF/shuttlecode
 
 ## Getting Started
 
