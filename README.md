@@ -1,4 +1,16 @@
-# DreamLog
+# UM EECS 498-002 F26 ShuttleCode
+
+| Video  |  Wiki |  Agile |
+|:-----:|:-----:|:--------:|
+|[<img src="https://eecs441.eecs.umich.edu/img/admin/video.png">][video]|[<img src="https://eecs441.eecs.umich.edu/img/admin/wiki.png">][wiki]|[<img src="https://eecs441.eecs.umich.edu/img/admin/trello.png">][agile]|
+<!-- reusing the icons from eecs441 -->
+
+![Elevator Pitch](https://raw.githubusercontent.com/ShuttleCode-DreamLog/ShuttleCode/main/assets/title.png)
+![Team](/assets/team.png)
+
+[video]: https://youtu.be/pLRb9Q6skvM
+[wiki]: https://github.com/ShuttleCode-DreamLog/ShuttleCode/wiki
+[agile]: https://github.com/orgs/ShuttleCode-DreamLog/projects
 
 ## Getting Started
 
