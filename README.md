@@ -8,7 +8,7 @@
 ![Elevator Pitch](https://raw.githubusercontent.com/ShuttleCode-DreamLog/ShuttleCode/main/assets/title.png)
 ![Team](/assets/team.png)
 
-[video]: https://youtu.be/pLRb9Q6skvM
+[video]: https://youtu.be/nVqI2iSnUSc
 [wiki]: https://github.com/ShuttleCode-DreamLog/ShuttleCode/wiki
 [agile]: https://trello.com/b/cxQWQ9NF/shuttlecode
 
@@ -18,7 +18,7 @@
 
 DreamLog is an iPhone dream journal. Capture a dream by voice or text, revisit your journal, and explore AI summaries, discussions and recurring patterns. Life notes add context you choose, while privacy controls let you decide what AI can use.
 
-[Watch the project demo](https://youtu.be/pLRb9Q6skvM).
+[Watch the final project presentation and demo](https://youtu.be/nVqI2iSnUSc).
 
 DreamLog runs as a native iOS app with a Python HTTPS backend. Follow these steps to run both on your Mac.
 
