@@ -26,7 +26,7 @@ DreamLog runs as a native iOS app with a Python HTTPS backend. Follow these step
 
 Install Xcode 26 or later by following Apple’s [Installing Xcode and Simulators](https://developer.apple.com/documentation/safari-developer-tools/installing-xcode-and-simulators) steps: get Xcode from the Mac App Store and open it once so it finishes its first launch. If it has no iOS 26+ simulator, add one with Apple’s [component installation guide](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components). Then select Xcode under Settings → Locations → Command Line Tools.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk). Git and OpenSSL must also be available. uv installs the project’s pinned Python 3.14 runtime and backend packages automatically.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk). Git and OpenSSL are also used; both come with macOS and Xcode’s Command Line Tools, so nothing more needs installing. uv installs the project’s pinned Python 3.14 runtime and backend packages automatically.
 
 ### 2. Clone the project
 
@@ -87,7 +87,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun simctl keychain b
 
 Choose **Product → Run** in Xcode. Acknowledge the privacy notice, create an account or sign in, then create a sample dream with the green **+**. A few seconds after **Save dream**, open the dream from Journal: its page shows the AI summary and analysis. No third-party Swift packages need to be installed. Use invented sample data for the course build; test voice input on a supported device with microphone access enabled.
 
-Both Debug and Release builds connect to `https://127.0.0.1:8443`. The course VM was retired on 6 December 2026. To run on a physical phone, configure a reachable HTTPS address and trusted certificate using the [device setup guide](https://github.com/ShuttleCode-DreamLog/ShuttleCode/blob/42da6a2/docs/LocalDevelopment.md).
+Both Debug and Release builds connect to `https://127.0.0.1:8443`. The course VM was retired on 6 December 2026. To run on a physical phone, configure a reachable HTTPS address and trusted certificate using the [physical phone setup](https://github.com/ShuttleCode-DreamLog/ShuttleCode/blob/42da6a2/docs/LocalDevelopment.md#another-backend-address-or-a-physical-phone) section of the local development guide.
 
 ### Dependencies
 
@@ -95,7 +95,7 @@ The launcher installs all backend packages from [pyproject.toml and the lockfile
 
 | Layer | Direct dependencies |
 | --- | --- |
-| iOS | SwiftUI, Observation, Foundation, UIKit, Security, CryptoKit, SQLite3, AVFoundation, Speech, PhotosUI, Network, UserNotifications |
+| iOS | SwiftUI, Observation, Foundation, UIKit, Security, CryptoKit, SQLite3, AVFoundation, Speech, PhotosUI, Network, UserNotifications, Synchronization |
 | Backend | Starlette, Granian, uvloop, aiosqlite, sqliteai-vector, httpx with HTTP/2, msgspec, sse-starlette, tzdata |
 | AI | Google Cloud CLI for local authentication; Vertex AI text, embedding and image APIs |
 | Testing | Swift Testing, XCTest, pytest, pytest-asyncio |
