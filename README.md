@@ -24,7 +24,7 @@ DreamLog runs as a native iOS app with a Python HTTPS backend. Follow these step
 
 ### 1. Set up your environment
 
-Install Xcode 26 or later with an iOS 26+ simulator using Apple’s [component installation guide](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components). Open Xcode once to finish setup, then select it under Settings → Locations → Command Line Tools.
+Install Xcode 26 or later by following Apple’s [Installing Xcode and Simulators](https://developer.apple.com/documentation/safari-developer-tools/installing-xcode-and-simulators) steps: get Xcode from the Mac App Store and open it once so it finishes its first launch. If it has no iOS 26+ simulator, add one with Apple’s [component installation guide](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components). Then select Xcode under Settings → Locations → Command Line Tools.
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk). Git and OpenSSL must also be available. uv installs the project’s pinned Python 3.14 runtime and backend packages automatically.
 
