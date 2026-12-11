@@ -28,7 +28,7 @@ Install Xcode 26 or later with an iOS 26+ simulator using Apple’s [component i
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk). Git and OpenSSL must also be available. uv installs the project’s pinned Python 3.14 runtime and backend packages automatically.
 
-For AI features, follow the [Vertex AI setup instructions](https://cloud.google.com/vertex-ai/generative-ai/docs/start/quickstarts/quickstart-multimodal) to enable the API and billing in a project your Google account can access.
+For AI features, follow Google’s [Set up a project and a development environment](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/start/cloud-environment) guide for Vertex AI: select or create a project your Google account can access, verify billing and enable the API. Its gcloud tab is the sign-in step 3 uses; no SDK or API key is needed.
 
 ### 2. Clone the project
 
