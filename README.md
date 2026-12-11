@@ -28,8 +28,6 @@ Install Xcode 26 or later with an iOS 26+ simulator using Apple’s [component i
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and the [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk). Git and OpenSSL must also be available. uv installs the project’s pinned Python 3.14 runtime and backend packages automatically.
 
-For AI features, follow Google’s [Set up a project and a development environment](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/start/cloud-environment) guide for Vertex AI: select or create a project your Google account can access, verify billing and enable the API. Its gcloud tab is the sign-in step 3 uses; no SDK or API key is needed.
-
 ### 2. Clone the project
 
 ```sh
@@ -39,13 +37,39 @@ cd ShuttleCode
 
 Run the remaining commands from this directory.
 
-### 3. Start the backend
+### 3. Enable Vertex AI
 
-Sign in and replace the placeholder with your authorized Google Cloud project ID:
+The AI features call Gemini models on Vertex AI through a Google Cloud project with billing. Sign in, then create the project under an ID of your own (6 to 30 lowercase letters, digits and hyphens, unique across Google Cloud):
 
 ```sh
 gcloud auth login
 export VERTEX_PROJECT='YOUR_PROJECT_ID'
+gcloud projects create "$VERTEX_PROJECT"
+```
+
+Link a billing account and enable the Vertex AI API. The first command lists your billing account IDs; if it prints nothing, [create a billing account](https://docs.cloud.google.com/billing/docs/how-to/create-billing-account) first.
+
+```sh
+gcloud billing accounts list
+gcloud billing projects link "$VERTEX_PROJECT" --billing-account=YOUR_BILLING_ACCOUNT_ID
+gcloud services enable aiplatform.googleapis.com --project="$VERTEX_PROJECT"
+```
+
+To use a project you already have, skip `gcloud projects create`; your account needs the Vertex AI User role on it. Check the setup with one request, which answers with `"content":"ready"`:
+
+```sh
+curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" -H 'Content-Type: application/json' \
+  "https://aiplatform.googleapis.com/v1/projects/$VERTEX_PROJECT/locations/global/endpoints/openapi/chat/completions" \
+  -d '{"model":"google/gemini-3.1-flash-lite","messages":[{"role":"user","content":"Reply with the single word: ready"}]}'
+```
+
+No SDK or API key is needed: the backend requests a short-lived token from this gcloud sign-in for each hour of use.
+
+### 4. Start the backend
+
+In the same terminal, where `VERTEX_PROJECT` is set:
+
+```sh
 ./scripts/run-local.sh
 ```
 
@@ -53,7 +77,7 @@ The script installs locked dependencies, creates a local HTTPS certificate and s
 
 The default models are `gemini-3.1-flash-lite` for text, `gemini-embedding-001` for embeddings, and `gemini-3.1-flash-image` for images. If your project uses different supported models, export `TEXT_MODEL`, `EMBEDDING_MODEL` or `IMAGE_MODEL` before starting. Without provider access, journal storage works but AI requests fail.
 
-### 4. Run the iOS app
+### 5. Run the iOS app
 
 Open `ios/DreamLog.xcodeproj`, select the **DreamLog** scheme and boot an iPhone simulator. In a second terminal at the repository root, trust the backend certificate:
 
@@ -61,7 +85,7 @@ Open `ios/DreamLog.xcodeproj`, select the **DreamLog** scheme and boot an iPhone
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun simctl keychain booted add-root-cert backend/.local/server.crt
 ```
 
-Choose **Product → Run** in Xcode. Acknowledge the privacy notice, create an account or sign in, then create a sample dream. No third-party Swift packages need to be installed. Use invented sample data for the course build; test voice input on a supported device with microphone access enabled.
+Choose **Product → Run** in Xcode. Acknowledge the privacy notice, create an account or sign in, then create a sample dream with the green **+**. A few seconds after **Save dream**, open the dream from Journal: its page shows the AI summary and analysis. No third-party Swift packages need to be installed. Use invented sample data for the course build; test voice input on a supported device with microphone access enabled.
 
 Both Debug and Release builds connect to `https://127.0.0.1:8443`. The course VM was retired on 6 December 2026. To run on a physical phone, configure a reachable HTTPS address and trusted certificate using the [device setup guide](https://github.com/ShuttleCode-DreamLog/ShuttleCode/blob/42da6a2/docs/LocalDevelopment.md).
 
